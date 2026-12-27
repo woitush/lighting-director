@@ -1262,12 +1262,14 @@ const fader = { held: {}, curves: {}, seen: 0, from: {}, path: null };
 const tapes = outbox(async tape => {
   const { data, error, refused } = await ask("/editor/fade/record", tape);
   if (data) flash(data.count ? `Nagrany ruch suwaków: ${klocki(data.count)} na ścieżce Jasność.` : "Suwak na 100%: w tym miejscu nie ma już przyciemnienia.", false);
-  else flash(refused ? error : "Ruch suwaków jeszcze niezapisany. Zapiszę go, gdy program odpowie.");
-  return !!data || refused;
+  else flash(refused ? `Nagranie suwaków nie weszło do pokazu: ${error}` : "Ruch suwaków jeszcze niezapisany. Zapiszę go, gdy program odpowie.");
+  return refused ? "refused" : !!data;
 });
 async function sendTapes() {
   clearTimeout(sendTapes.t);
-  if (await tapes.flush()) { markSaved(); await load(); }
+  const sent = await tapes.flush();
+  if (sent === "refused") { await load(); savedAt = 0; $("saved").textContent = "Nagranie nie weszło"; }
+  else if (sent) { markSaved(); await load(); }
   else { $("saved").textContent = "Niezapisane"; sendTapes.t = setTimeout(sendTapes, 2000); }
 }
 const fadersRec = () => armed.size > 0 && deskHere() && !player.paused && live.bar >= 1 && live.bar < st.bars + 1

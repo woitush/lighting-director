@@ -102,6 +102,16 @@ def test_over_http(ed):
         assert post("/editor/fade/record", {"moves": {"heads": move(33, 41, (33, 41, 1, 0))}, "take": "t"}) == (200, {"ok": True, "count": 1})
         assert post("/editor/fade/record", {"moves": {"heads": 3}})[0] == 400
         assert post("/editor/audition", {"fade": "heads", "level": 0.5})[0] == 409     # Edycja plays nothing
+        # Three sliders moved all the time through a long track: one request, far over what a button sends.
+        wave = move(1, 41, *((1 + n / 20, 1 + (n + 1) / 20, 0.2 + n % 2 / 2, 0.7 - n % 2 / 2) for n in range(800)))
+        long = {"moves": {"heads": wave, "pars": wave, "cob": wave}, "take": "long"}
+        assert len(json.dumps(long)) > 100_000 and post("/editor/fade/record", long) == (200, {"ok": True, "count": 2400})
+        assert len([f for f in fades(ed) if f[4] == "cob"]) == 800
+        # Selecting very many blocks at once is a long list too.
+        assert post("/editor/items/delete", {"ids": ["x" * 12] * 2000})[1]["error"] != "zła długość"
+        status, answer = post("/editor/fade/record", {"moves": {}, "take": "x" * (3 << 20)})
+        assert status == 413 and "za duż" in answer["error"]
+        assert post("/panel/login", {"code": "x" * 5000})[0] == 413                     # the other doors stay narrow
     finally:
         server.shutdown(); server.server_close()
 

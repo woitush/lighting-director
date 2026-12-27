@@ -44,6 +44,7 @@ from .show import STROBE_MIN_GAP_BARS, load_show, made_safe, validate
 from .vdj_follow import same_track as _same_track
 
 FPS = 40
+BODY_MAX, EDITOR_BODY_MAX = 4096, 2 << 20      # bytes of one command; a slider recorded through a whole track is long
 LEAD_MAX_MS, HOME_LEAD_MS = 500, 100      # Hexa and Glide answer after about 0.12 s, Hue a little sooner
 TOKEN_COOKIE = "lstoken"
 MAX_FAILED_LOGINS = 5
@@ -1139,8 +1140,10 @@ class LiveHandler(Handler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             raise Rejected(400, "zła długość")
-        if not 0 <= length <= 4096:
+        if length < 0:
             raise Rejected(400, "zła długość")
+        if length > (EDITOR_BODY_MAX if self.path.startswith("/editor/") else BODY_MAX):
+            raise Rejected(413, "za duże na jeden raz")
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
@@ -1166,9 +1169,9 @@ class LiveHandler(Handler):
             self.wfile.flush()
             self.connection.shutdown(socket.SHUT_WR)
             self.connection.settimeout(0.25)
-            for _ in range(16):
-                if not self.connection.recv(1 << 16):
-                    break
+            end = time.monotonic() + 2
+            while time.monotonic() < end and self.connection.recv(1 << 16):
+                pass
         except OSError:
             pass
 

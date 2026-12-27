@@ -57,7 +57,7 @@ def _palette(name, target):
             "label": name, "only": ["color"], "params": PALETTES[name] | {"palette": name, "target": target}}
 
 
-MAX_FADER_PARTS = 1000
+MAX_FADER_PARTS = 5000        # of one group in one recording: a hand that never rests for ten minutes makes about 3000
 MIN_BARS = 1 / 64             # the shortest block (the timeline's MIN_ITEM)
 TOO_THIN = "blok trwa co najmniej 1/64 taktu"
 EARLY_BARS = 1 / 8              # a key pressed this little before a bar line belongs to that bar (copying)
@@ -854,8 +854,10 @@ class Editor:
                 parts = [tuple(self._number(p[k], "nagranie suwaka") for k in ("start", "end", "from", "to")) for p in move["parts"]]
             except (KeyError, TypeError) as error:
                 raise EditorError(f"nagranie suwaka: {error!r}")
-            if not 1 <= a < b or len(parts) > MAX_FADER_PARTS:
+            if not 1 <= a < b:
                 raise EditorError("nagranie suwaka: zły zakres taktów")
+            if len(parts) > MAX_FADER_PARTS:
+                raise EditorError("nagranie suwaka jest za długie, nagraj je w dwóch częściach")
             last, kept = a, []
             for start, end, x, y in parts:
                 if start < last - 1e-6 or end - start < MIN_BARS - 1e-6 or end > b + 1e-6 or not (0 <= x <= 1 and 0 <= y <= 1):

@@ -41,15 +41,24 @@ export function holding(send, { every = 200, refused = () => {} } = {}) {
 }
 
 /** Recordings on their way to the program: each is kept until the program has answered it, and none is sent twice at
- *  once. send(one) says whether it was answered; flush() whether nothing is left. */
+ *  once. send(one) says whether it was answered, or "refused"; flush() whether nothing is left, or "refused" when
+ *  nothing is left but the program did not take one of them: that one is lost and nobody may say "saved". */
 export function outbox(send) {
   const waiting = [], turn = inTurn();
+  let lost = false;
   return {
     add: one => { waiting.push(one); },
     size: () => waiting.length,
     flush: () => turn(async () => {
-      while (waiting.length) { if (!await send(waiting[0])) return false; waiting.shift(); }
-      return true;
+      while (waiting.length) {
+        const answer = await send(waiting[0]);
+        if (!answer) return false;
+        if (answer === "refused") lost = true;
+        waiting.shift();
+      }
+      const ended = lost ? "refused" : true;
+      lost = false;
+      return ended;
     }),
   };
 }

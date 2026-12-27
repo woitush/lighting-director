@@ -258,6 +258,48 @@ def test_the_whole_program_plays_with_any_number_of_lamps(lamps, tmp_path):
     assert got["lamps"] == len(lamps) and got["lit"] > 300
 
 
+START = """
+import json
+from lightshow import live as program
+found = []
+def server(live, host, port, lamps=None):
+    found.append(live)
+    raise SystemExit("far enough")
+program.make_live_server = server
+try:
+    program.main(["--port", "0"])
+except SystemExit as end:
+    assert str(end) == "far enough", end
+live = found[0]
+assert live.show.track["beats"]["kick"], "the start listens to its track"
+lit = worst = 0
+for sense in (0.5, 1.0):
+    live.show.track["sense"] = sense
+    up, on = [], True
+    for n in range(60 * 40, 100 * 40):
+        live.transport.set(n / 40, True, now=n / 40)
+        sim, _ = live.frames(n / 40)
+        lit += any(sim)
+        if sim[0] > 60 and not on:
+            up.append(n / 40)
+        on = sim[0] > 60
+    worst = max([worst, *(sum(t <= u < t + 1 for u in up) for t in up)])
+print(json.dumps({"lit": lit, "worst": worst}))
+"""
+
+
+@pytest.mark.parametrize("pars, heads", [(1, 0), (2, 0), (3, 1), (4, 2), (5, 0), (0, 2), (6, 0), (8, 0)])
+def test_the_program_starts_with_any_number_of_lamps(pars, heads, tmp_path):
+    lamps = [{"key": f"p{n}", "profile": "par_7ch", "address": 1 + 10 * n, "x": 0.5 + 0.5 * n} for n in range(pars)]
+    lamps += [{"key": f"g{n}", "profile": "head_11ch", "address": 200 + 20 * n, "x": 1.0 + n, "y": 3.0} for n in range(heads)]
+    (tmp_path / "ustawienia.json").write_text(json.dumps(_room(lamps) | {"virtualdj": {}}), encoding="utf-8")
+    env = os.environ | {"LIGHTSHOW_DATA": str(tmp_path), "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}
+    done = subprocess.run([sys.executable, "-c", START], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+    got = json.loads(done.stdout.splitlines()[-1])
+    assert got["lit"] > 1000 and got["worst"] <= 5         # as with six PARs (measured: 4 or 5): one lamp does not get everybody's hits
+
+
 def test_the_checking_command_says_what_it_understood(tmp_path, capsys):
     from lightshow.sprawdz import main
     assert main([str(ROOT / "przyklad" / "ustawienia.json")]) == 0

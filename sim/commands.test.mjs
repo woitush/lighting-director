@@ -67,6 +67,13 @@ test("a recording the program did not answer is kept and sent again as it was, o
   assert.deepEqual(got, [{ moves: 1 }, { moves: 1 }, { moves: 2 }]); assert.equal(box.size(), 0);
 });
 
+test("a recording the program refused is not sent again, and is told apart from a kept one", async () => {
+  const box = outbox(async one => one.bad ? "refused" : true);
+  box.add({ bad: true }); box.add({ bad: false });
+  assert.equal(await box.flush(), "refused"); assert.equal(box.size(), 0);      // both answered, one of them is lost
+  box.add({ bad: false }); assert.equal(await box.flush(), true);               // the next one is about itself only
+});
+
 test("on a pause the place in the track stands still, though the clock of the looks goes on", () => {
   const grid = { bpm: 120, first_beat: 0 };
   assert.equal(barOf({ t: 40, playing: false, looks_bar: 62 }, grid), 21);

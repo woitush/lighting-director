@@ -32,7 +32,10 @@ DEFAULT = 0.5                        # of a show nobody has touched yet
 KINDS = ("kick", "clap", "hat")
 APART_S = 1 / CALM_PER_S
 WEIGHT = {"intro": 0.6, "groove": 1.0, "build": 1.0, "drop": 1.15, "break": 0.0, "outro": 0.6}
-PAIRS = ((PARS[0], PARS[4]), (PARS[2], PARS[5]), (PARS[1], PARS[3]))      # far apart in the room, together a quarter of it
+# Far apart in the room, together a quarter of it. With fewer than six PARs some places stay empty: the hits meant for
+# them show nothing, so that the lamps that are there do not flash more often than they would among six.
+PAIRS = tuple(tuple(PARS[n] for n in places if n < len(PARS)) for places in ((0, 4), (2, 5), (1, 3)))
+PLACES = max(6, len(PARS))           # where the hats go round
 TOP = 0.8                            # what a full slider means: above it some tracks flash the room too fast
 STEPS = 20                           # the slider's effect on which events count, in this many steps
 
@@ -267,10 +270,11 @@ def strike(track: dict, frame: dict, bar: float, seconds_per_bar: float, busy: b
             lit.add(key)
     if sense > 0.6 and light("kick", None, 0.03, fall)[1] > 0.1:
         flash, _, n = light("hat", None, 0.02, 0.05)
-        state = frame.get(PARS[n * 5 % len(PARS)])
+        key = PARS[n * 5 % PLACES] if n * 5 % PLACES < len(PARS) else None
+        state = frame.get(key)
         if state is not None and state.strobe_hz <= 0 and flash > 0.05:
             state.intensity = max(state.intensity, flash * 1.6 * (sense - 0.3))
-            lit.add(PARS[n * 5 % len(PARS)])
+            lit.add(key)
     return lit
 
 
