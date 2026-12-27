@@ -1,0 +1,10 @@
+# your own settings, shows, keys and the example track made at the first start
+dane/
+
+.venv/
+__pycache__/
+.pytest_cache/
+sim/data/
+sim/test-vectors.json.tmp
+.superpowers/
+.mcp.json

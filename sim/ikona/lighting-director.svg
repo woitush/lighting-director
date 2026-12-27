@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Lighting Director, 32 px and up: a moving head whose beam is cut into timeline clips. -->
+  <defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2e34"/><stop offset="1" stop-color="#131416"/></linearGradient></defs>
+  <rect x="6" y="6" width="244" height="244" rx="54" fill="url(#t)"/>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="none" stroke="#8a909c" stroke-width="4"/>
+  <g transform="translate(67 54) rotate(-28) scale(1.0)"><path d="M-19 -24H19L25 22H-25Z" fill="#f6f1e6" stroke="#f6f1e6" stroke-width="12" stroke-linejoin="round"/></g>
+  <path d="M52.5 103H134.5L152.7 129H60.3Z" fill="#b79bff" stroke="#b79bff" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M65.7 147H117L117 177H74.7Z" fill="#56c7bb" stroke="#56c7bb" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M135 147H165.3L186.3 177H135Z" fill="#56c7bb" stroke="#56c7bb" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M80.1 195H198.9L219.9 225H89.1Z" fill="#f2b544" stroke="#f2b544" stroke-width="10" stroke-linejoin="round"/>
+</svg>

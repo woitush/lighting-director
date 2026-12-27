@@ -1,0 +1,82 @@
+{
+  "about": "Wymyślony pokój i wymyślone lampy. Opis każdego pola: docs/USTAWIENIA.md. Sprawdzenie bez zapalania: python -m lightshow.sprawdz",
+
+  "output": {"stage": false, "hue": false, "govee": false, "home_assistant": false},
+  "allow": {"strobe": false, "lasers": false, "fog": false},
+
+  "room": {"width_m": 7.0, "depth_m": 4.5, "ceiling_m": 2.8},
+  "crowd_zone": {"x1": 2.2, "y1": 0.9, "x2": 6.0, "y2": 3.6},
+  "dj_console": {"x": 0.95, "y": 2.25},
+  "pipes": [
+    [[0.3, 0.06], [6.7, 0.06]],
+    [[0.3, 4.44], [6.7, 4.44]],
+    [[0.06, 0.3], [0.06, 4.2]],
+    [[6.94, 0.3], [6.94, 4.2]]
+  ],
+  "furniture": [
+    {"kind": "desk", "x": 0.95, "y": 2.25, "turn": 90},
+    {"kind": "speaker", "x": 0.5, "y": 0.75, "turn": 90},
+    {"kind": "speaker", "x": 0.5, "y": 3.75, "turn": 90},
+    {"kind": "sofa", "x": 4.2, "y": 3.95, "turn": 180},
+    {"kind": "door", "x": 5.6, "y": 0.0, "turn": 0},
+    {"kind": "plant", "x": 6.6, "y": 3.95}
+  ],
+
+  "profiles": {
+    "par_7ch": {"kind": "par", "channels": {"intensity": 1, "red": 2, "green": 3, "blue": 4, "strobe": 5, "color_macro": 6, "macro_speed": 7}},
+    "par_uv_10ch": {"kind": "par_uv", "channels": {"intensity": 1, "red": 2, "green": 3, "blue": 4, "white": 5, "amber": 6, "uv": 7, "strobe": 8, "function": 9, "function_speed": 10}},
+    "head_11ch": {"kind": "head", "channels": {"pan": 1, "pan_fine": 2, "tilt": 3, "tilt_fine": 4, "color_wheel": 5, "gobo": 6, "shutter": 7, "dimmer": 8, "pt_speed": 9, "reset_sound": 10, "dimmer_curve": 11}},
+    "cob_2ch": {"kind": "cob", "channels": {"intensity": 1, "cell2": 2}},
+    "laser_8ch": {"kind": "laser", "beam": "green", "width": 8, "channels": {"mode": 1, "pattern": 2, "zoom": 3}},
+    "laser_12ch": {"kind": "laser", "beam": "rgb", "width": 12, "channels": {"mode": 1, "pattern": 2}},
+    "fog_7ch": {"kind": "fog", "channels": {"smoke": 1, "red": 2, "green": 3, "blue": 4, "strobe": 5, "auto": 6, "function_speed": 7}}
+  },
+
+  "lamps": [
+    {"key": "par_rgbwauv_1", "name": "Duży PAR 1", "profile": "par_uv_10ch", "address": 41, "x": 2.2, "y": 4.5, "z": 2.6},
+    {"key": "par_rgbwauv_2", "name": "Duży PAR 2", "profile": "par_uv_10ch", "address": 51, "x": 4.8, "y": 4.5, "z": 2.6},
+    {"key": "par_rgb_a", "name": "Mały PAR 1", "profile": "par_7ch", "address": 1, "x": 1.0, "y": 0.0, "z": 2.6},
+    {"key": "par_rgb_b", "name": "Mały PAR 2", "profile": "par_7ch", "address": 11, "x": 2.6, "y": 0.0, "z": 2.6},
+    {"key": "par_rgb_c", "name": "Mały PAR 3", "profile": "par_7ch", "address": 21, "x": 4.2, "y": 0.0, "z": 2.6},
+    {"key": "par_rgb_d", "name": "Mały PAR 4", "profile": "par_7ch", "address": 31, "x": 5.8, "y": 0.0, "z": 2.6},
+    {"key": "head_1", "name": "Głowa 1", "profile": "head_11ch", "address": 61, "x": 0.3, "y": 0.3, "z": 2.6, "hang": {"axis_down_deg": 90}},
+    {"key": "head_2", "name": "Głowa 2", "profile": "head_11ch", "address": 81, "x": 0.3, "y": 4.2, "z": 2.6, "hang": {"axis_down_deg": 90}},
+    {"key": "head_3", "name": "Głowa 3", "profile": "head_11ch", "address": 101, "x": 6.7, "y": 0.3, "z": 2.6, "hang": {"axis_down_deg": 90, "side_deg": 180}},
+    {"key": "head_4", "name": "Głowa 4", "profile": "head_11ch", "address": 121, "x": 6.7, "y": 4.2, "z": 2.6, "hang": {"axis_down_deg": 90, "side_deg": 180}},
+    {"key": "cob_1", "name": "COB 1", "profile": "cob_2ch", "address": 141, "x": 7.0, "y": 1.5, "z": 2.6},
+    {"key": "cob_2", "name": "COB 2", "profile": "cob_2ch", "address": 151, "x": 7.0, "y": 3.0, "z": 2.6},
+    {"key": "laser_green", "name": "Laser zielony", "profile": "laser_8ch", "address": 161, "x": 0.0, "y": 1.4, "z": 2.6},
+    {"key": "laser_rgb", "name": "Laser RGB", "profile": "laser_12ch", "address": 171, "x": 0.0, "y": 3.1, "z": 2.6},
+    {"key": "fog", "name": "Wytwornica dymu", "profile": "fog_7ch", "address": 191, "x": 0.35, "y": 4.2, "z": 0.4}
+  ],
+
+  "head": {
+    "pan_range_deg": 540, "tilt_range_deg": 270, "shutter_open": 255,
+    "wheel": {"white": 0, "red": 10, "orange": 20, "yellow": 30, "green": 40, "blue": 50, "magenta": 60, "cyan": 70}
+  },
+  "laser_looks": [],
+
+  "home": {
+    "hue_zone": "Lighting Director",
+    "scripts": "pokaz_swiatel",
+    "lights": [
+      {"key": "hue_1", "name": "Spot 1", "kind": "spot", "pos": [2.6, 2.25, 2.7], "aim": [-1.6, -2.2, -1.4], "lights": [1.0, 0.1], "quick": true},
+      {"key": "hue_2", "name": "Spot 2", "kind": "spot", "pos": [3.1, 2.25, 2.7], "aim": [0.0, -2.2, -1.2], "lights": [3.1, 0.1], "quick": true},
+      {"key": "hue_3", "name": "Spot 3", "kind": "spot", "pos": [3.6, 2.25, 2.7], "aim": [0.4, 2.2, -0.9], "lights": [4.0, 4.4], "quick": true},
+      {"key": "hue_4", "name": "Spot 4", "kind": "spot", "pos": [4.1, 2.25, 2.7], "aim": [2.7, 0.4, -1.0], "lights": [6.9, 2.6], "quick": true},
+      {"key": "hexa", "name": "Panele sześciokątne", "kind": "hexa", "pos": [2.1, 4.49, 1.75], "wall": "C", "quick": true, "govee": "H6061"},
+      {"key": "glide", "name": "Belki na ścianie", "kind": "glide", "pos": [4.2, 4.49, 1.95], "wall": "C", "quick": true, "govee": "H6062"},
+      {"key": "listwa_d", "as_one": "sufit", "name": "Listwa sufitowa, połowa przy DJ-u", "kind": "strip", "pos": [0.8, 2.25, 2.78], "path": [[3.5, 0.0], [0.0, 0.0], [0.0, 4.5], [3.5, 4.5]],
+       "entity": "light.przyklad_sufit_1", "every_s": 3.0},
+      {"key": "listwa_b", "as_one": "sufit", "name": "Listwa sufitowa, druga połowa", "kind": "strip", "pos": [6.2, 2.25, 2.78], "path": [[3.5, 0.0], [7.0, 0.0], [7.0, 4.5], [3.5, 4.5]],
+       "entity": "light.przyklad_sufit_2", "every_s": 3.0},
+      {"key": "podloga", "name": "Listwa przy podłodze", "kind": "strip", "pos": [3.0, 2.25, 0.05], "path": [[6.1, 0.0], [7.0, 0.0], [7.0, 4.5], [0.0, 4.5], [0.0, 0.0], [5.1, 0.0]],
+       "entity": "light.przyklad_podloga", "every_s": 3.0},
+      {"key": "monitor", "name": "Lampa za ekranem", "kind": "back", "pos": [0.1, 2.25, 1.2],
+       "entity": "light.przyklad_ekran", "every_s": 6.0, "level_in_colour": true, "per_minute": 9, "music_entity": "select.przyklad_ekran_music_mode"}
+    ]
+  },
+
+  "virtualdj": {"databases": [], "folder": "", "midi_port": ""},
+  "soundswitch": {}
+}

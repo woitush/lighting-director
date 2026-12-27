@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Lighting Director, 16 to 24 px: the same picture, bigger lamp, wider gaps, no outline. -->
+  <rect width="256" height="256" rx="48" fill="#1b1d21"/>
+  <g transform="translate(62 43) rotate(-26) scale(1.08)"><path d="M-19 -24H19L25 22H-25Z" fill="#f6f1e6" stroke="#f6f1e6" stroke-width="12" stroke-linejoin="round"/></g>
+  <path d="M38.6 90H135.4L160.6 126H49.4Z" fill="#b79bff" stroke="#b79bff" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M55.4 146H174.6L199.8 182H66.2Z" fill="#56c7bb" stroke="#56c7bb" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M72.2 202H213.8L239 238H83Z" fill="#f2b544" stroke="#f2b544" stroke-width="4" stroke-linejoin="round"/>
+</svg>

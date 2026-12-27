@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Symulator pokazu</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --stage: #06070b; --surface: #10121a; --pad: #191c27; --line: #262a38; --line2: #333849;
+    --text: #ece8de; --dim: #8b90a3; --rec: #ff3b5c; --auto: #44bfff; --warn: #ffb347; --ok: #3ddc97;
+    --intro: #2f6f8f; --groove: #3d7a54; --build: #b08a2a; --drop: #c0394f; --break: #3b3f72; --outro: #2f5a6a;
+    --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+    --body: "Barlow", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--stage); color: var(--text); font: 14px/1.4 var(--body); overflow: hidden; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: inherit; }
+  button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+  #nav { position: relative; z-index: 4; display: flex; align-items: baseline; gap: 18px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--stage); }
+  #nav b { font: 700 19px var(--display); }
+  #nav nav { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-left: auto; }
+  #nav a { color: var(--dim); text-decoration: none; font-size: 13px; }
+  #nav a:hover { color: var(--text); }
+
+  #view { position: absolute; left: 0; right: 0; bottom: 0; }
+  .ov { position: absolute; z-index: 3; pointer-events: none; text-shadow: 0 1px 10px #000, 0 0 2px #000; }
+  .ov a, .ov button, .ov input { pointer-events: auto; }
+
+  /* what is playing: bottom left */
+  #now { left: 18px; bottom: 18px; right: 360px; }
+  #section { display: inline-block; padding: 3px 10px 2px; border-radius: 5px; margin-bottom: 8px; font: 700 15px/1.2 var(--display); letter-spacing: .03em;
+             background: var(--pad); color: #fff; text-shadow: none; display: none; }
+  #section.k-drop { font-size: 20px; letter-spacing: .08em; box-shadow: 0 0 24px color-mix(in srgb, var(--drop) 70%, transparent); }
+  #tname { font: 700 34px/1.02 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #tmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; color: var(--dim); font-size: 14px; }
+  #tmeta b { color: var(--text); font: 600 17px var(--display); font-variant-numeric: tabular-nums; }
+  #beats { display: inline-flex; gap: 5px; vertical-align: middle; }
+  #beats i { width: 9px; height: 9px; border-radius: 50%; background: rgba(236, 232, 222, .18); }
+  #beats i.on { background: var(--text); box-shadow: 0 0 8px var(--text); }
+  #beats i.on:first-child { background: var(--rec); box-shadow: 0 0 10px var(--rec); }
+  .src { padding: 1px 8px; border-radius: 10px; font: 600 12px var(--body); text-shadow: none; background: color-mix(in srgb, var(--auto) 25%, var(--surface)); color: var(--text); }
+
+  /* what the lights are doing: bottom right */
+  #chips { right: 18px; bottom: 18px; width: 330px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .chip { padding: 3px 9px; border-radius: 12px; font-size: 12.5px; text-shadow: none; background: rgba(16, 18, 26, .82); border: 1px solid var(--line2); color: var(--dim); }
+  .chip.on { color: var(--text); border-color: color-mix(in srgb, var(--text) 40%, transparent); }
+  .chip.hot { background: var(--rec); border-color: var(--rec); color: #fff; }
+
+  /* operator panel code: top right */
+  #panel { top: calc(var(--navh, 42px) + 14px); right: 16px; width: 300px; padding: 10px 12px; border-radius: 10px; background: rgba(16, 18, 26, .86); border: 1px solid var(--line);
+           text-shadow: none; pointer-events: auto; backdrop-filter: blur(6px); }
+  #panel .row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  #panel span.l { color: var(--dim); font-size: 13px; }
+  #code { font: 700 26px/1 var(--display); letter-spacing: .22em; }
+  #urls { margin-top: 4px; font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+  #urls a { color: var(--text); }
+  #panel .open { display: inline-block; margin-top: 8px; font: 600 15px var(--display); padding: 5px 10px; border-radius: 6px; background: var(--pad); border: 1px solid var(--line2); text-decoration: none; }
+  #warn { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--warn); font-size: 12px; display: none; }
+
+  /* problems: top centre */
+  #err { top: calc(var(--navh, 42px) + 14px); left: 16px; right: 336px; display: none; pointer-events: auto; text-shadow: none; }
+  #err div { display: inline-block; max-width: 70ch; padding: 8px 12px; border-radius: 8px; background: rgba(74, 19, 19, .92); border: 1px solid #8a2a2a; color: #f7d0d0; }
+
+  /* playing the show's own track (without VirtualDJ) */
+  #transport { position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; align-items: center; padding: 10px 16px;
+               background: linear-gradient(transparent, rgba(6, 7, 11, .92) 40%); }
+  #transport[hidden] { display: none; }
+  .btn { font: 600 15px/1 var(--display); padding: 7px 12px; border-radius: 7px; background: var(--pad); border: 1px solid var(--line2); }
+  .btn:hover { border-color: var(--dim); }
+  #play { min-width: 82px; background: var(--text); color: var(--stage); border-color: var(--text); }
+  #seek { flex: 1; accent-color: var(--text); }
+  #transport label { color: var(--dim); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  #jump { width: 60px; background: var(--pad); border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px; }
+  body.local #now { bottom: 66px; }
+  body.local #chips { bottom: 66px; }
+
+  @media (max-width: 800px) {
+    #panel { width: auto; left: 16px; } #err { right: 16px; top: 150px; }
+    #now { right: 16px; bottom: 70px; } #chips { left: 16px; right: 16px; width: auto; justify-content: flex-start; }
+    #tname { font-size: 26px; }
+  }
+</style>
+</head>
+<body>
+<header id="nav">
+  <b>Symulator pokazu</b>
+  <nav aria-label="Inne strony"><a href="/edytor.html">Edytor</a><a href="/autoloopy.html">Autoloopy</a><a href="/looki.html">Looki</a><a href="/pozycje.html">Pozycje głów</a><a href="/panel.html">Panel operatora</a></nav>
+</header>
+<div id="view"></div>
+
+<div class="ov" id="err" role="alert"><div></div></div>
+
+<aside class="ov" id="panel" aria-label="Panel operatora">
+  <div class="row"><span class="l">Kod panelu</span><span id="code">····</span></div>
+  <div id="urls"></div>
+  <a class="open" href="/panel.html" target="_blank">Otwórz panel</a>
+  <div id="warn"></div>
+</aside>
+
+<section class="ov" id="now" aria-live="off">
+  <div id="section"></div>
+  <div id="tname">łączenie…</div>
+  <div id="tmeta"></div>
+</section>
+<div class="ov" id="chips" aria-label="Co robią światła"></div>
+
+<div id="transport" hidden>
+  <button class="btn" id="play">Odtwórz</button>
+  <input id="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Pozycja w utworze">
+  <label>takt <input id="jump" type="number" min="1" step="1" value="1"></label>
+  <button class="btn" id="go">Skocz</button>
+</div>
+<audio id="audio" src="/audio" preload="auto"></audio>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script type="module" src="live.js"></script>
+</body>
+</html>

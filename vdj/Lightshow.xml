@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- VirtualDJ -> program świateł Lighting Director. Tylko wyjście: VirtualDJ wysyła stan decków na port loopMIDI "VDJ2Lightshow".
+     Usunięcie tego pliku i Mappers\Lightshow_mapper.xml przywraca poprzedni stan. -->
+<device name="Lightshow" drivername="VDJ2Lightshow" type="MIDI" output="yes" decks="2" version="802">
+  <!-- deck 1: CC 0x10-0x1F, deck 2: CC 0x20-0x2F, kanał 1 -->
+  <digit cc="0x10" cclsb="0x10" ccmsb="0x11" ccmsb2="0x12" base="128" name="TIME_1" channel="0" />
+  <digit cc="0x13" cclsb="0x13" ccmsb="0x14" ccmsb2="0x15" base="128" name="TIMEP_1" channel="0" />
+  <digit cc="0x16" cclsb="0x16" ccmsb="0x17" base="128" multiply="100" name="BPM_1" channel="0" />
+  <led cc="0x18" name="POS_1" channel="0" />
+  <bar cc="0x19" min="0" max="127" name="FADER_1" channel="0" />
+  <led note="0x10" name="PLAY_1" channel="0" />
+  <led note="0x11" name="AUDIBLE_1" channel="0" />
+  <text sysex="F07D01202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020F7" offset="3" size="120" encoding="ascii" name="FILE_1" />
+
+  <digit cc="0x20" cclsb="0x20" ccmsb="0x21" ccmsb2="0x22" base="128" name="TIME_2" channel="0" />
+  <digit cc="0x23" cclsb="0x23" ccmsb="0x24" ccmsb2="0x25" base="128" name="TIMEP_2" channel="0" />
+  <digit cc="0x26" cclsb="0x26" ccmsb="0x27" base="128" multiply="100" name="BPM_2" channel="0" />
+  <led cc="0x28" name="POS_2" channel="0" />
+  <bar cc="0x29" min="0" max="127" name="FADER_2" channel="0" />
+  <led note="0x20" name="PLAY_2" channel="0" />
+  <led note="0x21" name="AUDIBLE_2" channel="0" />
+  <text sysex="F07D02202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020F7" offset="3" size="120" encoding="ascii" name="FILE_2" />
+
+  <!-- crossfader: CC 0x30 -->
+  <bar cc="0x30" min="0" max="127" name="CROSS" channel="0" />
+</device>

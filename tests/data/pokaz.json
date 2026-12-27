@@ -1,0 +1,541 @@
+{
+ "track": {
+  "path": "H:\\Zespol Probny - Utwor (Remix).mp3",
+  "length_s": 200.0
+ },
+ "bpm": 140,
+ "first_beat": 0.07,
+ "items": [
+  {
+   "layer": "auto",
+   "effect": "palette",
+   "start_bar": 1.01,
+   "end_bar": 9.0,
+   "params": {
+    "label": "Deep Red",
+    "par_colors": [
+     "#ff1111",
+     "#ff1111",
+     "#ff1111",
+     "#ff1111",
+     "#ff1111",
+     "#ff1111"
+    ],
+    "head_colors": [
+     "#ff1111",
+     "#ff1111",
+     "#ff1111",
+     "#ff1111"
+    ],
+    "par_level": 0.38,
+    "head_level": 0.42
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "palette",
+   "start_bar": 9.0,
+   "end_bar": 17.0,
+   "params": {
+    "label": "Pink Teal Split",
+    "par_colors": [
+     "#ff218c",
+     "#00d0a8",
+     "#ff218c",
+     "#00d0a8",
+     "#ff218c",
+     "#00d0a8"
+    ],
+    "head_colors": [
+     "#00d0a8",
+     "#ff218c",
+     "#00d0a8",
+     "#ff218c"
+    ],
+    "par_level": 0.78,
+    "head_level": 0.72
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "circle",
+   "start_bar": 9.0,
+   "end_bar": 17.0,
+   "params": {
+    "colors": [
+     "#00d0a8",
+     "#ff218c",
+     "#00d0a8",
+     "#ff218c"
+    ],
+    "levels": [
+     0.75,
+     0.75,
+     0.75,
+     0.75
+    ]
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "hit",
+   "start_bar": 9.0,
+   "end_bar": 9.125,
+   "params": {
+    "fixtures": [
+     "par_rgbwauv_1",
+     "par_rgbwauv_2",
+     "par_rgb_a",
+     "par_rgb_b",
+     "par_rgb_c",
+     "par_rgb_d",
+     "cob_1",
+     "cob_2"
+    ],
+    "level": 0.95,
+    "color": "#ffffff"
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "spot",
+   "start_bar": 9.0,
+   "end_bar": 9.125,
+   "params": {
+    "heads": [
+     "head_1",
+     "head_2",
+     "head_3",
+     "head_4"
+    ],
+    "target": "up",
+    "level": 0.9,
+    "color": "#ffffff"
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "palette",
+   "start_bar": 17.0,
+   "end_bar": 33.0,
+   "params": {
+    "label": "Ice Blue",
+    "par_colors": [
+     "#44bfff",
+     "#1155ff",
+     "#44bfff",
+     "#00dddd",
+     "#1155ff",
+     "#00dddd"
+    ],
+    "head_colors": [
+     "#1155ff",
+     "#44bfff",
+     "#1155ff",
+     "#44bfff"
+    ],
+    "par_level": 0.68,
+    "head_level": 0.62
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "palette",
+   "start_bar": 33.0,
+   "end_bar": 41.0,
+   "params": {
+    "label": "Warm Amber",
+    "par_colors": [
+     "#ffd6a0",
+     "#ff7400",
+     "#ffd6a0",
+     "#ff7400",
+     "#ffd6a0",
+     "#ff7400"
+    ],
+    "head_colors": [
+     "#ffd6a0",
+     "#ffd6a0",
+     "#ff7400",
+     "#ff7400"
+    ],
+    "par_level": 0.72,
+    "head_level": 0.66
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "strobe",
+   "start_bar": 40.5,
+   "end_bar": 40.65,
+   "params": {
+    "fixtures": [
+     "par_rgbwauv_1",
+     "par_rgbwauv_2",
+     "par_rgb_a",
+     "par_rgb_b",
+     "par_rgb_c",
+     "par_rgb_d",
+     "cob_1",
+     "cob_2"
+    ],
+    "level": 1.0,
+    "color": "#ffffff",
+    "hz": 8
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "blackout",
+   "start_bar": 40.75,
+   "end_bar": 41.0,
+   "params": {}
+  },
+  {
+   "layer": "auto",
+   "effect": "palette",
+   "start_bar": 41.0,
+   "end_bar": 57.0,
+   "params": {
+    "label": "Red Blue Split",
+    "par_colors": [
+     "#ff1111",
+     "#1155ff",
+     "#ff1111",
+     "#1155ff",
+     "#ff1111",
+     "#1155ff"
+    ],
+    "head_colors": [
+     "#1155ff",
+     "#ff1111",
+     "#1155ff",
+     "#ff1111"
+    ],
+    "par_level": 0.82,
+    "head_level": 0.74
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "circle",
+   "start_bar": 41.0,
+   "end_bar": 57.0,
+   "params": {
+    "colors": [
+     "#1155ff",
+     "#ff1111",
+     "#1155ff",
+     "#ff1111"
+    ],
+    "levels": [
+     0.75,
+     0.75,
+     0.75,
+     0.75
+    ]
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "hit",
+   "start_bar": 41.0,
+   "end_bar": 41.125,
+   "params": {
+    "fixtures": [
+     "par_rgbwauv_1",
+     "par_rgbwauv_2",
+     "par_rgb_a",
+     "par_rgb_b",
+     "par_rgb_c",
+     "par_rgb_d",
+     "cob_1",
+     "cob_2"
+    ],
+    "level": 0.95,
+    "color": "#ffffff"
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "spot",
+   "start_bar": 41.0,
+   "end_bar": 41.125,
+   "params": {
+    "heads": [
+     "head_1",
+     "head_2",
+     "head_3",
+     "head_4"
+    ],
+    "target": "up",
+    "level": 0.9,
+    "color": "#ffffff"
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "laser",
+   "start_bar": 45.0,
+   "end_bar": 45.25,
+   "params": {
+    "laser": "laser_rgb",
+    "level": 0.35,
+    "color": "#ff1111"
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "palette",
+   "start_bar": 57.0,
+   "end_bar": 73.0,
+   "params": {
+    "label": "Violet Orange",
+    "par_colors": [
+     "#8735ff",
+     "#ff7400",
+     "#8735ff",
+     "#ff7400",
+     "#8735ff",
+     "#ff7400"
+    ],
+    "head_colors": [
+     "#ff7400",
+     "#8735ff",
+     "#ff7400",
+     "#8735ff"
+    ],
+    "par_level": 0.72,
+    "head_level": 0.66
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "circle",
+   "start_bar": 57.0,
+   "end_bar": 73.0,
+   "params": {
+    "colors": [
+     "#ff7400",
+     "#8735ff",
+     "#ff7400",
+     "#8735ff"
+    ],
+    "levels": [
+     0.75,
+     0.75,
+     0.75,
+     0.75
+    ]
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "hit",
+   "start_bar": 57.0,
+   "end_bar": 57.125,
+   "params": {
+    "fixtures": [
+     "par_rgbwauv_1",
+     "par_rgbwauv_2",
+     "par_rgb_a",
+     "par_rgb_b",
+     "par_rgb_c",
+     "par_rgb_d",
+     "cob_1",
+     "cob_2"
+    ],
+    "level": 0.95,
+    "color": "#ffffff"
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "spot",
+   "start_bar": 57.0,
+   "end_bar": 57.125,
+   "params": {
+    "heads": [
+     "head_1",
+     "head_2",
+     "head_3",
+     "head_4"
+    ],
+    "target": "up",
+    "level": 0.9,
+    "color": "#ffffff"
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "palette",
+   "start_bar": 73.0,
+   "end_bar": 89.0,
+   "params": {
+    "label": "Lime Magenta",
+    "par_colors": [
+     "#75ff00",
+     "#ff00a8",
+     "#75ff00",
+     "#ff00a8",
+     "#75ff00",
+     "#ff00a8"
+    ],
+    "head_colors": [
+     "#ff00a8",
+     "#75ff00",
+     "#ff00a8",
+     "#75ff00"
+    ],
+    "par_level": 0.76,
+    "head_level": 0.7
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "strobe",
+   "start_bar": 88.5,
+   "end_bar": 88.65,
+   "params": {
+    "fixtures": [
+     "par_rgbwauv_1",
+     "par_rgbwauv_2",
+     "par_rgb_a",
+     "par_rgb_b",
+     "par_rgb_c",
+     "par_rgb_d",
+     "cob_1",
+     "cob_2"
+    ],
+    "level": 1.0,
+    "color": "#ffffff",
+    "hz": 8
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "blackout",
+   "start_bar": 88.75,
+   "end_bar": 89.0,
+   "params": {}
+  },
+  {
+   "layer": "auto",
+   "effect": "palette",
+   "start_bar": 89.0,
+   "end_bar": 105.0,
+   "params": {
+    "label": "Cyan White",
+    "par_colors": [
+     "#00dddd",
+     "#ffffff",
+     "#00dddd",
+     "#ffffff",
+     "#00dddd",
+     "#ffffff"
+    ],
+    "head_colors": [
+     "#00dddd",
+     "#ffffff",
+     "#00dddd",
+     "#ffffff"
+    ],
+    "par_level": 0.8,
+    "head_level": 0.72
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "circle",
+   "start_bar": 89.0,
+   "end_bar": 105.0,
+   "params": {
+    "colors": [
+     "#00dddd",
+     "#ffffff",
+     "#00dddd",
+     "#ffffff"
+    ],
+    "levels": [
+     0.75,
+     0.75,
+     0.75,
+     0.75
+    ]
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "hit",
+   "start_bar": 89.0,
+   "end_bar": 89.125,
+   "params": {
+    "fixtures": [
+     "par_rgbwauv_1",
+     "par_rgbwauv_2",
+     "par_rgb_a",
+     "par_rgb_b",
+     "par_rgb_c",
+     "par_rgb_d",
+     "cob_1",
+     "cob_2"
+    ],
+    "level": 0.95,
+    "color": "#ffffff"
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "spot",
+   "start_bar": 89.0,
+   "end_bar": 89.125,
+   "params": {
+    "heads": [
+     "head_1",
+     "head_2",
+     "head_3",
+     "head_4"
+    ],
+    "target": "up",
+    "level": 0.9,
+    "color": "#ffffff"
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "laser",
+   "start_bar": 93.0,
+   "end_bar": 93.25,
+   "params": {
+    "laser": "laser_green",
+    "level": 0.35,
+    "color": "#ff1111"
+   }
+  },
+  {
+   "layer": "auto",
+   "effect": "palette",
+   "start_bar": 105.0,
+   "end_bar": 128.0,
+   "params": {
+    "label": "Ice Blue",
+    "par_colors": [
+     "#44bfff",
+     "#1155ff",
+     "#44bfff",
+     "#00dddd",
+     "#1155ff",
+     "#00dddd"
+    ],
+    "head_colors": [
+     "#1155ff",
+     "#44bfff",
+     "#1155ff",
+     "#44bfff"
+    ],
+    "par_level": 0.68,
+    "head_level": 0.62
+   }
+  }
+ ]
+}

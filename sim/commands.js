@@ -1,0 +1,66 @@
+// How the pages give commands: in the order you gave them, each to the block and the track it was made for.
+// No page here, only the rules (commands.test.mjs).
+
+/** One after another: turn(fn) runs fn once everything given before it has ended, well or not. */
+export function inTurn() {
+  let last = Promise.resolve();
+  const turn = fn => { const mine = last.then(fn); last = mine.catch(() => null); return mine; };
+  turn.idle = () => last;
+  return turn;
+}
+
+/** Answers may overtake each other: `const fresh = ask()` before the question; fresh() with its answer is false when
+ *  the answer to a later question is here already. */
+export function newestOnly() {
+  let asked = 0, taken = 0;
+  return () => { const mine = ++asked; return () => mine > taken && !!(taken = mine); };
+}
+
+/** A button that works while it is held. send("press" | "keepalive" | "release") answers {ok}; the release goes out only
+ *  after its press was answered and the next press only after that release, so a late press can never light what you
+ *  have already let go. Every press has its own "still holding" clock and takes it away with it. */
+export function holding(send, { every = 200, refused = () => {} } = {}) {
+  const turn = inTurn();
+  let now = null;
+  const stop = () => { if (now) { now.over = true; now.let(); now = null; } };
+  const start = () => {
+    if (now) return;
+    const mine = now = { over: false };
+    const letGo = new Promise(done => { mine.let = done; });
+    return turn(async () => {
+      if (mine.over) return;                       // let go before its turn came: nothing was lit
+      const answer = await send("press");
+      if (!answer?.ok) { if (now === mine) now = null; return refused(answer); }
+      const clock = mine.over ? null : setInterval(() => send("keepalive"), every);
+      await letGo;
+      clearInterval(clock);
+      await send("release");
+    });
+  };
+  return { start, stop, held: () => !!now };
+}
+
+/** Recordings on their way to the program: each is kept until the program has answered it, and none is sent twice at
+ *  once. send(one) says whether it was answered; flush() whether nothing is left. */
+export function outbox(send) {
+  const waiting = [], turn = inTurn();
+  return {
+    add: one => { waiting.push(one); },
+    size: () => waiting.length,
+    flush: () => turn(async () => {
+      while (waiting.length) { if (!await send(waiting[0])) return false; waiting.shift(); }
+      return true;
+    }),
+  };
+}
+
+/** Where a track stands, in its own bars. While it plays the program says it exactly; on a pause the program's bar is
+ *  a clock of the looks that goes on by itself, so the bar comes from the time in the track. */
+export const barOf = (m, grid) => m.playing || !grid ? m.looks_bar : 1 + (m.t - grid.first_beat) * grid.bpm / 240;
+
+/** What still lights after "Program": held buttons and looks are not the panel's to put out. */
+export function stillLit(status, looks, names) {
+  const holds = Object.entries(status?.holds || {}).filter(([, h]) => h.on).map(([name]) => names[name] || name);
+  return [...holds, ...(looks?.active || []).filter(a => !a.hidden).map(a => a.name)];
+}
+export const backToShow = lit => lit.length ? `Wróciło do pokazu. Dalej działa: ${lit.join(", ")}.` : "Wszystko wróciło do pokazu.";

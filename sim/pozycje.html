@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lighting Director · Pozycje głów</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=Big+Shoulders+Display:wght@700;800;900&display=swap" rel="stylesheet">
+<link href="strony.css" rel="stylesheet">
+<style>
+  .rows { display: grid; gap: .7rem; }
+  .prow { display: grid; grid-template-columns: 9rem minmax(0, 1fr); align-items: center; gap: 1rem; }
+  .prow h2 { font-size: 1.12rem; }
+  .opts { display: flex; flex-wrap: wrap; gap: .47rem; }
+  .opt { font: 600 max(13px, 1.06rem)/1.1 var(--font-c); padding: .75rem 1.2rem; min-height: 2.9rem; border-radius: .47rem; background: var(--panel2); border: 1px solid var(--line2); color: #c9c8c4; }
+  .opt:hover { border-color: #5a5e67; color: var(--text); }
+  .opt[aria-pressed="true"] { background: color-mix(in srgb, var(--heads) 26%, var(--panel2)); border-color: var(--heads); box-shadow: inset 0 0 0 1px var(--heads); color: var(--text); }
+  .sep { width: 1px; background: var(--line2); margin: 0 .5rem; }
+  .still .needs-motion h2, .still .needs-motion .opt { color: var(--faint); }        /* nothing to set while the heads stand */
+  .still .needs-motion .opt[aria-pressed="true"] { box-shadow: none; background: var(--panel2); border-color: var(--line2); }
+  @media (max-width: 700px) { .prow { grid-template-columns: 1fr; gap: .4rem; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand"><i aria-hidden="true"></i>Lighting Director</div>
+    <nav class="ws" aria-label="Tryb pracy">
+      <a href="/edytor.html">Edycja</a>
+      <a href="/wystep.html">Występ</a>
+    </nav>
+    <nav class="ws" aria-label="Inne strony">
+      <a href="/autoloopy.html">Autoloopy</a>
+      <a href="/looki.html">Looki</a>
+      <a href="/pozycje.html" aria-current="page">Pozycje głów</a>
+    </nav>
+    <div class="conn" id="conn" role="status"><i aria-hidden="true"></i><span>Łączenie…</span></div>
+  </header>
+  <div class="main">
+    <section id="stage" aria-label="Podgląd sceny">
+      <div id="view"></div>
+      <div id="hud"><span id="beat" aria-hidden="true"></span><span class="num" id="clocktext">Łączenie…</span></div>
+      <div id="msg" role="alert"></div>
+    </section>
+    <aside class="side">
+      <section aria-labelledby="h-now">
+        <h3 id="h-now">Głowy teraz</h3>
+        <div class="now idle" id="combo">Podgląd wyłączony</div>
+        <p id="combotext">Głowy słuchają pokazu. Kliknij pozycję na dole, żeby ją obejrzeć.</p>
+      </section>
+      <section><div class="row"><button class="btn btn-main" id="back" disabled>Wróć do pokazu</button></div></section>
+    </aside>
+  </div>
+  <main class="desk">
+    <div class="rows still" id="rows">
+      <div class="prow" id="r-position"><h2>Pozycja</h2><div class="opts" role="group" aria-label="Pozycja"></div></div>
+      <div class="prow" id="r-motion"><h2>Ruch</h2><div class="opts" role="group" aria-label="Ruch"></div></div>
+      <div class="prow needs-motion" id="r-cycle"><h2>Jeden ruch trwa</h2><div class="opts" role="group" aria-label="Jeden ruch trwa"></div></div>
+      <div class="prow needs-motion" id="r-phase"><h2>Głowy ruszają się</h2><div class="opts" role="group" aria-label="Głowy ruszają się"></div></div>
+      <div class="prow needs-motion" id="r-size"><h2>Zasięg ruchu</h2><div class="opts" role="group" aria-label="Zasięg ruchu"></div></div>
+    </div>
+  </main>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script type="module" src="pozycje.js"></script>
+</body>
+</html>

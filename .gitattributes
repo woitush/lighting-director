@@ -1,0 +1,2 @@
+# kept byte for byte: a Windows batch file needs its own line ends
+*.cmd -text

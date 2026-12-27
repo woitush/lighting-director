@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lighting Director · Autoloopy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=Big+Shoulders+Display:wght@700;800;900&display=swap" rel="stylesheet">
+<link href="strony.css" rel="stylesheet">
+<style>
+  #phrase { position: absolute; left: 0; bottom: 0; height: .35rem; background: var(--auto); width: 0; z-index: 2; }
+  #banks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .95rem; }
+  .bank { min-width: 0; } .bank h2 { font-size: 1.12rem; margin-bottom: .6rem; }
+  .loops { display: flex; flex-direction: column; gap: .41rem; }
+  .loop { padding: .45rem .8rem .5rem; min-height: 3.2rem; border-radius: .47rem; min-width: 0; background: var(--panel2); border: 1px solid var(--line2); overflow: hidden; }
+  .loop .sws { display: inline-flex; gap: .3rem; font-style: normal; flex: none; } .loop .sws .sw { display: inline-flex; }
+  #repeat[aria-pressed="true"] { border-color: var(--play); box-shadow: inset 0 0 0 1px var(--play); }
+  .loop:hover { border-color: #5a5e67; }
+  .loop b { font: 600 max(13px, 1.06rem)/1.2 var(--font-c); display: flex; align-items: center; gap: .6rem; justify-content: space-between; }
+  .loop span { display: block; font-size: max(12px, .82rem); line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .loop[aria-pressed="true"] { background: color-mix(in srgb, var(--auto) 24%, var(--panel2)); border-color: var(--auto); box-shadow: inset 0 0 0 1px var(--auto); }
+  .loop[aria-pressed="true"] span { color: var(--text); }
+  @media (max-width: 1100px) { #banks { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand"><i aria-hidden="true"></i>Lighting Director</div>
+    <nav class="ws" aria-label="Tryb pracy">
+      <a href="/edytor.html">Edycja</a>
+      <a href="/wystep.html">Występ</a>
+    </nav>
+    <nav class="ws" aria-label="Inne strony">
+      <a href="/autoloopy.html" aria-current="page">Autoloopy</a>
+      <a href="/looki.html">Looki</a>
+      <a href="/pozycje.html">Pozycje głów</a>
+    </nav>
+    <div class="conn" id="conn" role="status"><i aria-hidden="true"></i><span>Łączenie…</span></div>
+  </header>
+  <div class="main">
+    <section id="stage" aria-label="Podgląd sceny">
+      <div id="view"></div>
+      <div id="hud"><span id="beat" aria-hidden="true"></span><span class="num" id="clocktext">Łączenie…</span></div>
+      <div id="phrase" aria-hidden="true"></div>
+      <div id="msg" role="alert"></div>
+    </section>
+    <aside class="side">
+      <section aria-labelledby="h-now">
+        <h3 id="h-now">Teraz</h3>
+        <div class="now idle" id="now">Gra pokaz, autoloopy są wyłączone</div>
+        <p id="nowtext">Kliknij autoloop na dole, żeby zastąpił automat. Po 16 taktach sam przejdzie do następnego.</p>
+        <div class="row"><button class="btn" id="prev">Poprzedni</button><button class="btn" id="next">Następny</button><button class="btn btn-main" id="stop" disabled>Wróć do pokazu</button></div>
+      </section>
+      <section class="push" aria-labelledby="h-order">
+        <h3 id="h-order">Co po 16 taktach</h3>
+        <div class="row">
+          <div class="seg" role="group" aria-label="Kolejność"><button data-mode="sequential">po kolei</button><button data-mode="random">losowo</button></div>
+          <div class="seg" role="group" aria-label="Skąd następny"><button data-scope="bank">z tego banku</button><button data-scope="all">ze wszystkich</button></div>
+          <button class="btn" id="repeat" aria-pressed="false">Powtarzaj ten sam</button>
+        </div>
+      </section>
+    </aside>
+  </div>
+  <main class="desk">
+    <div id="banks"></div>
+  </main>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script type="module" src="autoloopy.js"></script>
+</body>
+</html>
