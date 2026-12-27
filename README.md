@@ -4,9 +4,9 @@ Program na Windowsa, który **układa i odtwarza pokazy świateł do muzyki**. S
 
 ![Edycja: symulator pokoju i oś czasu przykładowego utworu](docs/zrzuty/edycja.jpg)
 
-*In short: free for noncommercial use; for commercial use please ask first. A Windows app that builds and plays light shows to music, with a timeline editor and a 3D room simulator. It starts as a simulator only; real lamps, strobe, lasers and fog are all off until you switch them on in the settings file. The interface and docs are in Polish.*
+*In short: free for noncommercial use; for commercial use please ask first. A Windows app that builds and plays light shows to music, with a timeline editor and a 3D room simulator. It starts as a simulator only; real lamps, strobe, lasers and fog are all off until you switch them on in the settings file. The interface and docs are in Polish. The idea and the testing are mine; AI wrote the code.*
 
-To projekt powstały dla jednego pokoju i jednego zestawu lamp, przerobiony tak, żeby dało się opisać własne. To pierwsza taka wersja: działa, ale nie jest gotowym produktem. Zobacz, [czego nie umie](#czego-program-nie-umie).
+To projekt powstały dla jednego pokoju i jednego zestawu lamp, przerobiony tak, żeby dało się opisać własne. Pomysł i testy moje, kod pisało AI. To pierwsza taka wersja: działa, ale nie jest gotowym produktem. Zobacz, [czego nie umie](#czego-program-nie-umie).
 
 > [!WARNING]
 > **Padaczka światłoczuła.** Program pokazuje migające światło, także na ekranie. Stroboskop jest na początku wyłączony, ale światła i tak pulsują w rytm muzyki. Wyłączony stroboskop **nie** oznacza, że pokaz jest bezpieczny dla osoby z padaczką światłoczułą. Uprzedź gości, zanim włączysz pokaz na prawdziwych lampach.
