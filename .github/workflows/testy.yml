@@ -26,5 +26,6 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
       - name: Strony
+        if: ${{ !cancelled() }}      # tell about the pages too when a Python test failed
         shell: bash
         run: node --test sim/*.test.mjs

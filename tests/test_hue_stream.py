@@ -29,7 +29,12 @@ class Server:
                                          "-psk_identity", "lampy", "-cipher", "PSK-AES128-GCM-SHA256"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.got = b""
         threading.Thread(target=self._read, daemon=True).start()
-        time.sleep(0.5)
+        end = time.monotonic() + 20                       # a busy computer may take seconds to start it
+        while f"127.0.0.1:{self.port} " not in subprocess.run(["netstat", "-an", "-p", "UDP"], capture_output=True, text=True).stdout:
+            if time.monotonic() > end or self.process.poll() is not None:
+                self.close()
+                raise RuntimeError("the test server did not start")
+            time.sleep(0.05)
 
     def _read(self):
         while piece := self.process.stdout.read1(4096):
