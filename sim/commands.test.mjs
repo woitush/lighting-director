@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { inTurn, newestOnly, holding, outbox, barOf, stillLit, backToShow } from "./commands.js";
 
 const wait = ms => new Promise(done => setTimeout(done, ms));
+// Waits for the thing itself, not for a time in which a busy computer may not manage it.
+const until = async (ready, ms = 5000) => { for (const end = Date.now() + ms; !ready() && Date.now() < end;) await wait(1); };
 // A program that answers when told to: `sent` is what reached it, answer() lets the oldest waiting request through.
 function program(auto = false) {
   const sent = [], open = [];
@@ -28,14 +30,15 @@ test("an answer overtaken by a later one is not shown", () => {
   assert.equal(fourth(), true);
 });
 
-test("press, let go and press again before the first answer: one clock, and none after you let go", async () => {
-  const p = program(), b = holding(p.send, { every: 5 });
+test("press, let go and press again before the first answer: one clock, and none after you let go", async t => {
+  const p = program(), b = holding(p.send, { every: 5 }), kept = () => p.sent.filter(x => x === "keepalive").length;
+  t.after(() => b.stop());                         // a clock left on would keep a failed test from ever ending
   b.start(); await wait(1); b.stop(); b.start(); await wait(1);
   assert.deepEqual(p.sent, ["press"]);             // the release waits for its press, the second press for the release
   await p.answer(); assert.deepEqual(p.sent, ["press", "release"]);
   await p.answer(); assert.deepEqual(p.sent, ["press", "release", "press"]);
-  await p.answer(); await wait(20);
-  assert.ok(p.sent.filter(x => x === "keepalive").length >= 2);
+  await p.answer(); await until(() => kept() >= 2);
+  assert.ok(kept() >= 2);
   b.stop(); await wait(1);
   assert.equal(p.sent.at(-1), "release");
   const n = p.sent.length; await p.answer(); await wait(25);
