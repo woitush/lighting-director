@@ -32,6 +32,8 @@ Zasady zapisu: nazwy i teksty w cudzysłowie, liczby z kropką (`2.5`), przecine
 
 Same wpisy w `output` jeszcze niczego nie zapalają. Trzeba też uruchomić program przez `.\Uruchom.cmd --lampy`.
 
+Limity czasu lasera i dymu liczy program. Gdy zostanie nagle zabity albo komputer zaśnie, nikt ich nie pilnuje: [co się wtedy dzieje z lampami](POMOC.md#co-się-dzieje-z-lampami-gdy-program-się-skończy).
+
 Przeczytaj najpierw [ostrzeżenia](../README.pl.md#lighting-director) o laserze, stroboskopie i dymie.
 
 ### Art-Net
@@ -221,6 +223,8 @@ Same bazy wystarczą, żeby układać i oglądać pokazy do swojej muzyki w Edyc
 "music": {"folders": ["D:\\Muzyka"]}
 ```
 
+Tej części nie ma w świeżym pliku, trzeba ją dopisać: [krok po kroku](POMOC.md#pierwszy-pokaz-do-własnej-muzyki).
+
 Program raz słucha każdego utworu z tych folderów (z podfolderami) i sam znajduje tempo oraz początek taktu. Trwa to około 3 sekund na utwór i dzieje się w tle. Kolejne utwory pojawiają się w bibliotece Edycji. Czyta mp3, wav, flac, aiff i ogg. Plików nie zmienia.
 
 **Rytm trzeba czasem poprawić.** W porównaniu z VirtualDJ na 180 utworach z jednej prywatnej biblioteki tempo zgadzało się w 170, a wszystko naraz, razem z początkiem taktu, w 134. Dlatego w Edycji, pod sekcjami utworu, są przyciski „Pół uderzenia dalej”, „Uderzenie dalej”, „Tempo ×2” i „Tempo ÷2”. Tempo zmień, zanim zaczniesz poprawiać pokaz. Utwór, w którym tempo płynie, nie będzie pasował cały.
@@ -237,7 +241,7 @@ Część `soundswitch` pozwala wczytać własny pokaz z projektu SoundSwitcha (`
 |---|---|
 | `ustawienia.json` | ten plik |
 | `muzyka.json` | tempo utworów z Twoich folderów i Twoje poprawki |
-| `kopie/` | codzienne kopie pokazów |
+| `kopie/` | codzienne kopie pokazów; [jak przywrócić](POMOC.md#kopie-i-przywracanie-pokazów) |
 | `shows/` | Twoje pokazy, presety i wzory |
 | `analysis/` | co program usłyszał w utworach; można skasować, z wyjątkiem plików `*.sections.json`, w których są Twoje poprawki sekcji |
 | `prywatne/` | klucze do Hue i Home Assistanta; nikomu ich nie pokazuj |

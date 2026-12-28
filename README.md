@@ -61,6 +61,8 @@ You need Windows 10 or 11, [Python 3.12 or newer](https://www.python.org/downloa
 
 The program runs as long as its black window is open. Close the window to stop it.
 
+**Want your own music right away?** You enter its folder in the settings file: [step by step](docs/HELP.md#your-first-show-for-your-own-music). Something wrong? See [common problems](docs/HELP.md#common-problems).
+
 <details>
 <summary>The same from the command line</summary>
 
@@ -134,12 +136,15 @@ Strobe, lasers and fog are allowed separately, in the `allow` part. Until then t
 
 Before you let people in: stand by the power switch, start the program and check the lamps one by one.
 
+**Stop the program by closing its window.** The lamps then get darkness. If you kill it in Task Manager, or the computer freezes or goes to sleep, nobody turns them off: the last light, even a laser or fog, may stay on. Turn off computer sleep and keep a power switch for the lamps within reach. [More](docs/HELP.md#what-happens-to-the-lamps-when-the-program-ends).
+
 ## What it cannot do yet
 
 - **Stage output** goes through the SoundSwitch Micro DMX or an Art-Net node. No sACN, no other USB–DMX adapters.
 - **Windows only.** VirtualDJ is the only DJ program it knows. Without it the editor plays music from your folders. The tempo it hears was right in 170 of 180 tracks of one private library, compared with VirtualDJ; tempo, beat and first bar together in 134. Buttons fix the rest.
 - **It recognises a drop by the break before it.** When it hears no break, for example in a very short track, it finds no drop. We have not measured how often it is right on real music. You can fix the parts by hand.
 - There can be one fog machine, and all lamps have to fit in one DMX universe. Lamps are entered in a text file, there is no wizard.
+- There is no version number and no error log yet. Without a graphics card the 3D view almost stops (about 1 frame per second); ordinary laptops were not measured.
 - Without internet the 3D view (three.js from jsDelivr and cdnjs) and the fonts (Google Fonts) do not load. Shows, settings and music are never sent anywhere.
 - **Not proven:** real lamps were driven in one room, by the version from before it was made configurable. This version was checked in the simulator. The first try of its DMX driver on a real interface failed with a write time-out, and the cause is not known yet. Art-Net was tested on one computer only, and nobody here has plugged in a lamp from the library. Hue, Govee, Home Assistant and VirtualDJ were not tested with anybody else's settings.
 
@@ -147,7 +152,7 @@ Before you let people in: stand by the power switch, start the program and check
 
 ## Found a problem?
 
-Open an issue and say what you did and what you saw. Please don't attach the `dane` folder: it can hold keys to your lights.
+Look at the [help page](docs/HELP.md) first: your own music, a missing drop, common problems and getting a show back from a copy. If that doesn't help, open an issue and say what you did and what you saw. Please don't attach the `dane` folder: it can hold keys to your lights.
 
 ## For programmers
 

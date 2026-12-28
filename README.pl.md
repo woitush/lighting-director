@@ -43,6 +43,8 @@ Potrzebujesz Windowsa 10 lub 11, [Pythona 3.12 lub nowszego](https://www.python.
 
 Program działa, dopóki otwarte jest jego czarne okno. Zamknięcie okna go wyłącza.
 
+**Chcesz od razu swoją muzykę?** Wpisujesz jej folder w pliku ustawień: [krok po kroku](docs/POMOC.md#pierwszy-pokaz-do-własnej-muzyki). Coś nie działa? Zobacz [częste kłopoty](docs/POMOC.md#częste-kłopoty).
+
 <details>
 <summary>To samo z wiersza poleceń</summary>
 
@@ -107,6 +109,8 @@ Stroboskop, lasery i dym włącza się osobno w części `allow`. Dopóki są wy
 
 Zanim wpuścisz ludzi: stań przy wyłączniku, włącz program i sprawdź lampy po kolei.
 
+**Wyłączaj program, zamykając jego okno.** Wtedy lampy dostają ciemność. Gdy zabijesz go w Menedżerze zadań albo komputer się zawiesi lub uśpi, nikt ich nie zgasi: ostatnie światło, a nawet laser lub dym, może zostać włączone. Wyłącz usypianie komputera i miej pod ręką wyłącznik prądu do lamp. [Więcej](docs/POMOC.md#co-się-dzieje-z-lampami-gdy-program-się-skończy).
+
 ## Czego program nie umie
 
 - Lampy sceny obsługuje przez interfejs USB **SoundSwitch Micro DMX** albo urządzenie sieciowe **Art-Net**. Nie ma sACN ani popularnych przejściówek USB–DMX.
@@ -116,12 +120,18 @@ Zanim wpuścisz ludzi: stań przy wyłączniku, włącz program i sprawdź lampy
 - Wytwornica dymu może być jedna, a wszystkie lampy muszą zmieścić się w 512 kanałach.
 - Lampy wpisujesz w pliku tekstowym. Biblioteka zna około 490 modeli i podaje gotową linię, ale nie ma okienek do ustawiania.
 - Interfejs jest po polsku.
+- Nie ma numeru wersji ani dziennika błędów.
+- Bez karty graficznej podgląd 3D prawie stoi (około 1 klatki na sekundę). Zwykłych laptopów nie mierzyliśmy.
 - Bez internetu nie wczyta się widok 3D (biblioteka three.js z jsDelivr i cdnjs) ani kroje pisma (Google Fonts). Pokazów, ustawień i muzyki program nigdzie nie wysyła.
 - Na prawdziwych lampach był używany w jednym pokoju, w wersji sprzed przeróbki na ustawienia. Ta wersja była sprawdzana w symulatorze. Pierwsza próba jej sterownika DMX na prawdziwym interfejsie nie powiodła się (przekroczony czas zapisu), a przyczyna nie jest jeszcze znana. Art-Net sprawdzono tylko w testach na komputerze, a lamp z biblioteki nikt u nas nie podłączał. Hue, Govee, Home Assistant i VirtualDJ z cudzymi ustawieniami nie były sprawdzane.
 
 ### Później
 
 Kreator lamp w okienkach, instalator `.exe`, inne interfejsy DMX, strona do sprawdzania lamp po kolei i celowania głowami, tłumaczenie, inne programy DJ-skie.
+
+## Coś nie działa?
+
+Zajrzyj do [pomocy](docs/POMOC.md): własna muzyka, brakujący drop, częste kłopoty i przywracanie pokazów z kopii. Jeśli to nie pomoże, napisz w Issues, co zrobiłeś i co zobaczyłeś. Nie dołączaj folderu `dane`, bo mogą w nim być klucze do Twoich świateł.
 
 ## Dla programistów
 
