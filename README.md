@@ -12,7 +12,11 @@ To projekt powstały dla jednego pokoju i jednego zestawu lamp, przerobiony tak,
 
 **Uwaga, migające światło. / Warning: flashing lights.**
 
-<!-- FILM: usuń tę linię i przeciągnij tutaj plik film-poziom.mp4 -->
+
+
+https://github.com/user-attachments/assets/5dd38e15-f4de-4fef-9ea0-f45f1ab1fd7b
+
+
 
 W tym utworze części zaznaczono ręcznie, a światła ułożył do nich program. Wszystko nagrano w symulatorze, bez prawdziwych lamp.
 
