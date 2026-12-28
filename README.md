@@ -19,9 +19,13 @@ This started as a program for one room and one set of lamps. It is a first publi
 
 ## Film
 
-**Warning: flashing lights.** Captions are in Polish.
+**Warning: flashing lights.**
 
-https://github.com/user-attachments/assets/5dd38e15-f4de-4fef-9ea0-f45f1ab1fd7b
+
+
+https://github.com/user-attachments/assets/b0dff66b-f936-44b6-bdf0-01d15d87cfe6
+
+
 
 The parts of this track were marked by hand; the program made the lights for them. Recorded in the simulator, no real lamps.
 
