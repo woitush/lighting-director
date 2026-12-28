@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 
 from .effects import EFFECTS, Ctx, FixtureState
-from .rig import Rig, head_pan_tilt
+from .rig import Rig, head_of, head_pan_tilt
 from .mixer import GROUPS, strobe_hz
 from .show import LAYERS, Show
 
@@ -248,6 +248,8 @@ def to_dmx(frame: dict[str, FixtureState], rig: Rig, cal: dict, heads: dict | No
     for key, state in frame.items():
         fixture = rig.fixtures[key]
         level = max(0.0, min(1.0, state.intensity))
+        for channel, value in fixture.rest.items():
+            dmx[fixture.start + channel - 2] = value
         if fixture.kind in ("par", "par_uv"):
             if "intensity" not in fixture.channels:        # no dimmer of its own: the colours carry the level
                 for attr, value in zip(("red", "green", "blue"), state.color):
@@ -256,12 +258,12 @@ def to_dmx(frame: dict[str, FixtureState], rig: Rig, cal: dict, heads: dict | No
                     put(key, "uv", _byte(state.uv))
             elif fixture.kind == "par_uv" and state.uv > 0:
                 # UV needs the master channel open; colour then carries the show's level.
-                put(key, "intensity", 255)
+                put(key, "intensity", fixture.level(1.0))
                 put(key, "uv", _byte(state.uv))
                 for attr, value in zip(("red", "green", "blue"), state.color):
                     put(key, attr, _byte(value * level))
             else:
-                put(key, "intensity", _byte(level))
+                put(key, "intensity", fixture.level(level))
                 for attr, value in zip(("red", "green", "blue"), state.color):
                     put(key, attr, _byte(value))
         elif fixture.kind == "head":
@@ -273,16 +275,16 @@ def to_dmx(frame: dict[str, FixtureState], rig: Rig, cal: dict, heads: dict | No
             put(key, "pan_fine", pan & 0xFF)
             put(key, "tilt", tilt >> 8)
             put(key, "tilt_fine", tilt & 0xFF)
-            put(key, "dimmer", _byte(level))
-            put(key, "shutter", cal["head"]["shutter_open"] if level > 0 else 0)
-            put(key, "color_wheel", _nearest_wheel(state.color, cal["head"]["wheel"]))
+            put(key, "dimmer", fixture.level(level))
+            put(key, "shutter", head_of(cal, key)["shutter_open"] if level > 0 else 0)
+            put(key, "color_wheel", _nearest_wheel(state.color, head_of(cal, key)["wheel"]))
             for attr, value in zip(("red", "green", "blue"), state.color):       # a head that mixes its colours
                 put(key, attr, _byte(value))
         elif fixture.kind == "cob":
-            put(key, "intensity", _byte(level))
+            put(key, "intensity", fixture.level(level))
             for attr in fixture.channels:
                 if attr.startswith("cell"):          # a lamp whose halves have a channel each
-                    put(key, attr, _byte(level))
+                    put(key, attr, fixture.level(level))
             if "white" in fixture.channels:
                 put(key, "white", 255 if level > 0 else 0)
         elif fixture.kind == "laser":

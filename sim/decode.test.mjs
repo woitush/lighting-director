@@ -27,3 +27,14 @@ test("lasers and fog stay off when their channels are zero", () => {
   assert.equal(got.laser_rgb.on, false);
   assert.equal(got.laser_green.on, false);
 });
+
+test("lamps from the library: a head's own wheel, and a dimmer that shares its channel with a strobe", () => {
+  const { rig, cases } = JSON.parse(readFileSync(new URL("./test-vectors-ofl.json", import.meta.url), "utf8"));
+  for (const { level, dmx } of cases) {
+    const got = decode(dmx, rig);
+    for (const key of ["spot", "wash"]) {
+      assert.ok(Math.abs(got[key].intensity - level) < 0.01, `${key} ${level} ${got[key].intensity}`);
+      assert.deepEqual(got[key].color, [0, 1, 0]);
+    }
+  }
+});

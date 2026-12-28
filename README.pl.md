@@ -80,6 +80,12 @@ Przy pierwszym uruchomieniu powstaje plik **`dane/ustawienia.json`**. W nim opis
 ]
 ```
 
+Nie musisz znać kanałów, jeśli Twoja lampa jest w bibliotece. Wpisz jej nazwę, a program poda gotową linię z wolnym adresem:
+
+```powershell
+.venv\Scripts\python -m lightshow.lampy intimidator spot
+```
+
 Potem sprawdź plik. To polecenie niczego nie zapala:
 
 ```powershell
@@ -103,19 +109,19 @@ Zanim wpuścisz ludzi: stań przy wyłączniku, włącz program i sprawdź lampy
 
 ## Czego program nie umie
 
-- Lampy sceny obsługuje tylko przez interfejs USB **SoundSwitch Micro DMX**. Nie ma Art-Net, sACN ani popularnych przejściówek USB–DMX.
+- Lampy sceny obsługuje przez interfejs USB **SoundSwitch Micro DMX** albo urządzenie sieciowe **Art-Net**. Nie ma sACN ani popularnych przejściówek USB–DMX.
 - Działa tylko na Windowsie.
-- Z programów DJ-skich zna tylko VirtualDJ. Bez niego zagrasz w Edycji tylko przykładowy utwór: własną muzykę program bierze z bazy VirtualDJ, razem z tempem.
+- Z programów DJ-skich zna tylko VirtualDJ. Bez niego gra w Edycji muzykę z Twoich folderów, a tempo znajduje sam. Mniej więcej co czwarty utwór wymaga wtedy poprawienia rytmu przyciskiem.
 - Drop poznaje po przerwie, która go poprzedza. Gdy jej nie usłyszy, na przykład w bardzo krótkim utworze, dropu nie znajdzie. Trafności na prawdziwej muzyce nie mierzyliśmy. Części utworu poprawisz ręcznie w Edycji.
-- Wszystkie ruchome głowy muszą być tego samego typu, a wytwornica dymu może być jedna.
-- Lampy opisujesz w pliku tekstowym. Nie ma okienek ani biblioteki gotowych lamp.
+- Wytwornica dymu może być jedna, a wszystkie lampy muszą zmieścić się w 512 kanałach.
+- Lampy wpisujesz w pliku tekstowym. Biblioteka zna około 490 modeli i podaje gotową linię, ale nie ma okienek do ustawiania.
 - Interfejs jest po polsku.
 - Bez internetu nie wczyta się widok 3D (biblioteka three.js z jsDelivr i cdnjs) ani kroje pisma (Google Fonts). Pokazów, ustawień i muzyki program nigdzie nie wysyła.
-- Na prawdziwych lampach był używany w jednym pokoju, w wersji sprzed przeróbki na ustawienia. Ta wersja była sprawdzana w symulatorze. Pierwsza próba jej sterownika DMX na prawdziwym interfejsie nie powiodła się (przekroczony czas zapisu), a przyczyna nie jest jeszcze znana. Hue, Govee, Home Assistant i VirtualDJ z cudzymi ustawieniami nie były sprawdzane.
+- Na prawdziwych lampach był używany w jednym pokoju, w wersji sprzed przeróbki na ustawienia. Ta wersja była sprawdzana w symulatorze. Pierwsza próba jej sterownika DMX na prawdziwym interfejsie nie powiodła się (przekroczony czas zapisu), a przyczyna nie jest jeszcze znana. Art-Net sprawdzono tylko w testach na komputerze, a lamp z biblioteki nikt u nas nie podłączał. Hue, Govee, Home Assistant i VirtualDJ z cudzymi ustawieniami nie były sprawdzane.
 
 ### Później
 
-Kreator lamp w okienkach, instalator `.exe`, własne utwory bez VirtualDJ, inne interfejsy DMX i Art-Net, strona do sprawdzania lamp po kolei i celowania głowami, tłumaczenie, inne programy DJ-skie.
+Kreator lamp w okienkach, instalator `.exe`, inne interfejsy DMX, strona do sprawdzania lamp po kolei i celowania głowami, tłumaczenie, inne programy DJ-skie.
 
 ## Dla programistów
 

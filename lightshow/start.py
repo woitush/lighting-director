@@ -71,7 +71,7 @@ def open_when_ready(port: int, stop: threading.Event | None = None, page: str = 
 def wanted() -> list[str]:
     """The real lamps switched on in the settings, as the program's own flags."""
     from .settings import OUTPUT
-    return [*(["--lamps"] if OUTPUT["stage"] else []), *(["--home"] if OUTPUT["hue"] or OUTPUT["govee"] else []), *(["--ha"] if OUTPUT["home_assistant"] else [])]
+    return [*(["--lamps"] if OUTPUT["stage"] or OUTPUT["artnet"] else []), *(["--home"] if OUTPUT["hue"] or OUTPUT["govee"] else []), *(["--ha"] if OUTPUT["home_assistant"] else [])]
 
 
 def run(port: int = PORT, serve=None, lamps: bool = False) -> None:

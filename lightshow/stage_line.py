@@ -14,6 +14,22 @@ RETRY_S, SILENCE_S, REPEAT_S = 2.0, 1.0, 0.03
 LATE_S = 0.2               # smoke and lasers wait for no late frame
 
 
+def reason(error: Exception) -> str:
+    """What to do about it, in the owner's words; what Windows said goes to the program's window."""
+    text = str(error)
+    if "SoundSwitch is running" in text:
+        return "SoundSwitch jest włączony, zamknij go"
+    if "error 121" in text:                           # time-out: it is there and takes nothing any more
+        return "interfejs nie przyjmuje danych: wyjmij go z USB na 10 sekund i włóż z powrotem"
+    if "WinUsb_Initialize" in text:
+        return "Windows używa dla interfejsu innego sterownika niż WinUSB"
+    if ("opening the interface" in text or "CreateFile" in text) and "error 5 " in text:
+        return "interfejs trzyma inny program, zamknij go"
+    if isinstance(error, OSError):
+        return "sieć nie przyjmuje danych: sprawdź połączenie i adres w „artnet”"
+    return "sprawdź kabel USB od lamp"
+
+
 class StageLine:
     def __init__(self, connect, say=print, clock=time.monotonic, retry_s: float = RETRY_S, risky=()):
         """`risky`: the addresses of smoke and lasers (safety.risky), which wait for no late frame."""
@@ -61,11 +77,10 @@ class StageLine:
                         lamps.send(self._now())
             except Exception as error:                # noqa: BLE001 — whatever it is, the show goes on and we try again
                 self.working = False
-                self.why = "SoundSwitch jest włączony, zamknij go" if "SoundSwitch is running" in str(error) \
-                    else "sprawdź kabel USB od lamp"
+                self.why = reason(error)
                 if told != self.why:
                     told = self.why
-                    self._say(f"Lampy sceny: {self.why}. Próbuję dalej.")
+                    self._say(f"Lampy sceny: {self.why}. Próbuję dalej. [{error}]")
                 self.joining = False
                 self._quit.wait(self._retry_s)
         self.working = False

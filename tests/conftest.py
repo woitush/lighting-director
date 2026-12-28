@@ -23,7 +23,7 @@ for _name in ("LIGHTSHOW_SHOWS", "LIGHTSHOW_ANALYSIS", "LIGHTSHOW_FRAGMENTS", "L
 
 EXAMPLE = json.loads((ROOT / "przyklad" / "ustawienia.json").read_text(encoding="utf-8"))
 SETTINGS = EXAMPLE | {
-    "output": dict.fromkeys(("stage", "hue", "govee", "home_assistant"), True),
+    "output": dict.fromkeys(("stage", "hue", "govee", "home_assistant"), True),         # without artnet: one way to the stage
     "allow": dict.fromkeys(("strobe", "lasers", "fog"), True),
     "laser_looks": [{"laser": "laser_green", "channels": {str(n): 100 + n for n in range(1, 9)}},
                     {"laser": "laser_rgb", "channels": {str(n): 200 + n for n in range(1, 13)}}],

@@ -31,10 +31,10 @@ The parts of this track were marked by hand; the program made the lights for the
 
 | | |
 |---|---|
-| **Your SoundSwitch Micro DMX** | The only stage interface the program is written for. Close SoundSwitch first: only one program can hold it. The driver in this version has not lit a real lamp yet, see [what is not proven](#what-it-cannot-do-yet) |
-| **Control One and other interfaces** | Not supported |
-| **Your DJ software** | VirtualDJ only. The tempo and the beat grid come from its database |
-| **Your fixtures** | You describe them in a text file: address and channels. No fixture library yet |
+| **Your SoundSwitch Micro DMX** | Supported. Close SoundSwitch first: only one program can hold it. The driver in this version has not lit a real lamp yet, see [what is not proven](#what-it-cannot-do-yet) |
+| **Other interfaces** | Any Art-Net node (a small network-to-DMX box). Control One and other USB–DMX adapters: no |
+| **Your DJ software** | VirtualDJ. Without it the editor plays music from your folders and finds the tempo itself |
+| **Your fixtures** | About 490 models from the [Open Fixture Library](https://open-fixture-library.org) are built in; others you describe in a text file |
 | **Your SoundSwitch shows** | There is an importer, but it needs numbers dug out of your project by hand. Brightness, colours and head positions come over; strobe, lasers, fog and gobos do not come over as they were |
 | **Paid gigs** | Not covered by the free licence. [Ask first](#licence) |
 
@@ -103,6 +103,12 @@ The first start makes a file, **`dane/ustawienia.json`**. It holds the size of y
 ]
 ```
 
+If your lamp is in the library, you don't need its channel table. Type its name and the program gives you the line to paste, with a free DMX address:
+
+```powershell
+.venv\Scripts\python -m lightshow.lampy intimidator spot
+```
+
 Then check the file. This lights nothing:
 
 ```powershell
@@ -126,14 +132,14 @@ Before you let people in: stand by the power switch, start the program and check
 
 ## What it cannot do yet
 
-- **Stage output** goes only through the SoundSwitch Micro DMX. No Art-Net, no sACN, no other USB–DMX adapters.
-- **Windows only.** VirtualDJ is the only DJ program it knows. Without it you can play only the sample track in the editor.
+- **Stage output** goes through the SoundSwitch Micro DMX or an Art-Net node. No sACN, no other USB–DMX adapters.
+- **Windows only.** VirtualDJ is the only DJ program it knows. Without it the editor plays music from your folders. The tempo it hears was right in 170 of 180 tracks of one private library, compared with VirtualDJ; tempo, beat and first bar together in 134. Buttons fix the rest.
 - **It recognises a drop by the break before it.** When it hears no break, for example in a very short track, it finds no drop. We have not measured how often it is right on real music. You can fix the parts by hand.
-- All moving heads must be of the same type, and there can be one fog machine.
+- There can be one fog machine, and all lamps have to fit in one DMX universe. Lamps are entered in a text file, there is no wizard.
 - Without internet the 3D view (three.js from jsDelivr and cdnjs) and the fonts (Google Fonts) do not load. Shows, settings and music are never sent anywhere.
-- **Not proven:** real lamps were driven in one room, by the version from before it was made configurable. This version was checked in the simulator. The first try of its DMX driver on a real interface failed with a write time-out, and the cause is not known yet. Hue, Govee, Home Assistant and VirtualDJ were not tested with anybody else's settings.
+- **Not proven:** real lamps were driven in one room, by the version from before it was made configurable. This version was checked in the simulator. The first try of its DMX driver on a real interface failed with a write time-out, and the cause is not known yet. Art-Net was tested on one computer only, and nobody here has plugged in a lamp from the library. Hue, Govee, Home Assistant and VirtualDJ were not tested with anybody else's settings.
 
-**Later, no dates:** a lamp wizard, an `.exe` installer, your own music without VirtualDJ, other DMX interfaces and Art-Net, an English interface, other DJ programs.
+**Later, no dates:** a lamp wizard, an `.exe` installer, other DMX interfaces, an English interface, other DJ programs.
 
 ## Found a problem?
 
@@ -157,6 +163,8 @@ Language models can propose shows through an MCP server, and you decide whether 
 
 **Want to earn with it?** Selling it, a paid product or paid gigs need separate permission. Ask in Issues.
 
-What the program uses and on what terms: [CUDZE-MATERIALY.md](CUDZE-MATERIALY.md).
+Built with the work of others: tempo detection, Art-Net and lamp import adapted from [dj-lights](https://github.com/gatordevin/dj-lights) (MIT), lamp descriptions from the [Open Fixture Library](https://github.com/OpenLightingProject/open-fixture-library) (MIT), the USB protocol from [QLC+ SoundSwitch Integration](https://github.com/jloops412/qlcplus-soundswitch-integration) (Apache-2.0). Thank you. Everything the program uses and on what terms: [CUDZE-MATERIALY.md](CUDZE-MATERIALY.md).
+
+Art-Net™ Designed by and Copyright Artistic Licence.
 
 This project is not connected with SoundSwitch, VirtualDJ, Philips Hue, Govee or Home Assistant. The names belong to their owners.

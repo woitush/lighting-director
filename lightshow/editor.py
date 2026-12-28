@@ -1137,7 +1137,7 @@ class Editor:
         now, own = everything(), show.track.get("presets") or {}
         return {"presets": list(now), "presets_changed": [n for n, spec in own.items() if now.get(n, spec) != spec],
                 "path": path, "name": Path(path.replace("\\", "/")).name, "bpm": round(show.grid.bpm, 2),
-                "first_beat": show.grid.first_beat, "bars": bars, "style": show.track.get("style"),
+                "first_beat": show.grid.first_beat, "heard_grid": self.live.music.about(path) if self.live.music else None, "bars": bars, "style": show.track.get("style"),
                 "styles": styles(), "style_blocks": show.track.get("style_blocks") or [], "sections": show.track.get("sections", []),
                 "lanes": show.track["lanes"], "auto_mute": bool(show.track.get("auto_mute")),
                 "items": [{"id": n, "layer": i.layer, "effect": i.effect, "start": i.start_bar, "end": i.end_bar,

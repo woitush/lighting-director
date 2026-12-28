@@ -23,13 +23,13 @@ DATA = Path(os.environ.get("LIGHTSHOW_DATA") or ROOT / "dane").resolve()
 FILE = DATA / "ustawienia.json"
 KEYS = DATA / "prywatne"             # keys to Hue and Home Assistant; never in the repository
 
-PARTS = ("about", "output", "allow", "room", "crowd_zone", "dj_console", "pipes", "furniture", "profiles", "lamps", "head", "fog", "laser_looks",
-         "home", "virtualdj", "soundswitch")
+PARTS = ("about", "output", "artnet", "allow", "room", "crowd_zone", "dj_console", "pipes", "furniture", "profiles", "lamps", "head", "fog", "laser_looks",
+         "home", "virtualdj", "music", "soundswitch")
 KINDS = ("par", "par_uv", "head", "cob", "laser", "fog")
 NEEDED = {"par": ("red", "green", "blue"), "par_uv": ("red", "green", "blue", "uv"), "head": ("pan", "tilt", "dimmer"),
           "cob": ("intensity",), "laser": (), "fog": ("smoke",)}
 ALLOW = ("strobe", "lasers", "fog")
-OUTPUTS = ("stage", "hue", "govee", "home_assistant")
+OUTPUTS = ("stage", "artnet", "hue", "govee", "home_assistant")
 HOME_KINDS = ("spot", "hexa", "glide", "strip", "back")
 FURNITURE = ("desk", "table", "sofa", "speaker", "cabinet", "door", "window", "plant")
 WHEEL = {"white": 0, "red": 10, "orange": 20, "yellow": 30, "green": 40, "blue": 50, "magenta": 60, "cyan": 70}
@@ -82,6 +82,33 @@ def _room(data: dict, wrong: list[str]) -> dict:
             "pipes": data.get("pipes") or []}
 
 
+def _extras(profile: dict) -> str | None:
+    """What is wrong with the parts of a profile that few lamps need: rest, dimmer_range, head."""
+    rest, stretch, head = profile.get("rest") or {}, profile.get("dimmer_range"), profile.get("head") or {}
+    if not isinstance(rest, dict) or not all(name in profile["channels"] and _byte(value) for name, value in rest.items()):
+        return "rest to nazwy kanałów z channels i ich stałe wartości od 0 do 255"
+    if played := [n for n in rest if n in ("intensity", "dimmer", "red", "green", "blue", "uv", "white", "smoke", "pan", "tilt") or n.startswith("cell")]:
+        return f"rest nie może trzymać kanałów, którymi gra program: {', '.join(played)}"
+    if rest and profile["kind"] in ("laser", "fog"):
+        return "laser i dym nie mogą mieć rest: ich kanały stoją na 0, dopóki im nie pozwolisz"
+    if stretch is not None and not (isinstance(stretch, list) and len(stretch) == 2 and all(_byte(v) for v in stretch) and stretch[0] < stretch[1]):
+        return "dimmer_range to dwie liczby, od której do której wartości kanał ściemnia, na przykład [8, 134]"
+    if head and profile["kind"] != "head":
+        return "część head ma sens tylko w profilu głowy"
+    if unknown := [k for k in head if k not in (*HEAD, "wheel")]:
+        return f"head: nieznane wpisy {', '.join(unknown)}"
+    if any(not _number(head[k]) or not 90 <= head[k] <= 720 for k in ("pan_range_deg", "tilt_range_deg") if k in head):
+        return "head: pan_range_deg i tilt_range_deg to stopnie od 90 do 720"
+    if "shutter_open" in head and (not _byte(head["shutter_open"]) or head["shutter_open"] == 0):
+        return "head.shutter_open: wartość kanału od 1 do 255"
+    if any(k in head and not isinstance(head[k], bool) for k in ("tilt_zero_down", "pan_reversed")) or "pan_offset_deg" in head and not _number(head["pan_offset_deg"]):
+        return "head: tilt_zero_down i pan_reversed to true albo false, pan_offset_deg to liczba stopni"
+    wheel = head.get("wheel")
+    if wheel is not None and not (isinstance(wheel, dict) and wheel and all(c in WHEEL and _byte(v) for c, v in wheel.items())):
+        return f"head.wheel: kolory ({', '.join(WHEEL)}) z wartościami od 0 do 255"
+    return None
+
+
 def _lamps(data: dict, room: dict, wrong: list[str]) -> list[dict]:
     profiles, out, taken, keys = data.get("profiles") or {}, [], {}, set()
     for name, profile in profiles.items():
@@ -94,6 +121,8 @@ def _lamps(data: dict, room: dict, wrong: list[str]) -> list[dict]:
             wrong.append(f"profil „{name}” ({kind}): brakuje kanałów {', '.join(missing)}")
         elif len(set(channels.values())) != len(channels):
             wrong.append(f"profil „{name}”: dwie funkcje mają ten sam numer kanału")
+        elif said := _extras(profile):
+            wrong.append(f"profil „{name}”: {said}")
         elif kind == "laser" and not channels and "width" not in profile:
             wrong.append(f"profil „{name}”: laser musi mieć width, czyli liczbę swoich kanałów")
     if wrong:
@@ -105,7 +134,14 @@ def _lamps(data: dict, room: dict, wrong: list[str]) -> list[dict]:
         if key in keys:
             wrong.append(f"lampa „{key}” jest wpisana dwa razy"); continue
         keys.add(key)
-        profile = profiles.get(lamp.get("profile"))
+        if "fixture" in lamp:                              # from the library of lamps
+            from .ofl import NotThis, profile as ready
+            try:
+                profile = ready(lamp["fixture"], lamp.get("mode"))
+            except NotThis as error:
+                wrong.append(f"lampa „{key}”: {error}"); continue
+        else:
+            profile = profiles.get(lamp.get("profile"))
         if profile is None:
             wrong.append(f"lampa „{key}”: nie ma profilu „{lamp.get('profile')}”"); continue
         width = max([*profile["channels"].values(), int(profile.get("width", 1))])
@@ -125,7 +161,10 @@ def _lamps(data: dict, room: dict, wrong: list[str]) -> list[dict]:
         if hang is not None and not (isinstance(hang, dict) and all(_number(hang.get(k, HANG[k])) for k in HANG)):
             wrong.append(f"lampa „{key}”: hang ma mieć liczby {', '.join(HANG)}"); continue
         out.append({"key": key, "name": lamp.get("name", key), "kind": profile["kind"], "start": start, "width": width, "channels": dict(profile["channels"]),
-                    "pos": tuple(float(v) for v in place), "hang": HANG | (hang or {}), "beam": profile.get("beam")})
+                    "pos": tuple(float(v) for v in place), "hang": HANG | (hang or {}), "beam": profile.get("beam"),
+                    "rest": {profile["channels"][name]: value for name, value in (profile.get("rest") or {}).items()},
+                    "dimmer": tuple(profile["dimmer_range"]) if profile.get("dimmer_range") else None,
+                    "head": {k: float(v) if k.endswith("_deg") else v for k, v in (profile.get("head") or {}).items()} if profile["kind"] == "head" else {}})
     if sum(lamp["kind"] == "fog" for lamp in out) > 1:
         wrong.append("program zna jedną wytwornicę dymu")
     if out and not any(lamp["kind"] in ("par", "par_uv", "head") for lamp in out):
@@ -146,6 +185,26 @@ def _lasers(data: dict, lamps: list[dict], wrong: list[str]) -> list[dict]:
             wrong.append(f"„laser_looks” dla „{look['laser']}”: channels to numer kanału i wartość 0–255")
         else:
             out.append(look)
+    return out
+
+
+def _artnet(data: dict, output: dict, wrong: list[str]) -> dict:
+    """Where the Art-Net node is; only looked at when it is switched on."""
+    part = data.get("artnet") or {}
+    out = {"host": part.get("host") or "", "universe": part.get("universe", 0)}
+    if output["artnet"]:
+        from .artnet import address
+        if not out["host"]:
+            wrong.append("„artnet.host”: wpisz adres urządzenia Art-Net, na przykład 192.168.1.50")
+        else:
+            try:
+                address(out["host"])
+            except ValueError as error:
+                wrong.append(f"„artnet.host”: {error}")
+        if not isinstance(out["universe"], int) or isinstance(out["universe"], bool) or not 0 <= out["universe"] < 32768:
+            wrong.append("„artnet.universe”: liczba od 0 do 32767")
+        if output["stage"]:
+            wrong.append("„output”: lampy sceny mają jedno wyjście, włącz „stage” albo „artnet”")
     return out
 
 
@@ -196,9 +255,14 @@ def check(data: dict) -> dict:
         vdj = data.get("virtualdj") or {}
         out = {**room, "lamps": lamps, "head": head, "fog_on": smoke, "laser_looks": _lasers(data, lamps, wrong),
                "home": _home(data, wrong), "allow": _switches(data, "allow", ALLOW, wrong), "output": _switches(data, "output", OUTPUTS, wrong),
-               "virtualdj": {"databases": [str(p) for p in vdj.get("databases") or []], "folder": vdj.get("folder") or "",
+               "artnet": {}, "virtualdj": {"databases": [str(p) for p in vdj.get("databases") or []], "folder": vdj.get("folder") or "",
                              "midi_port": vdj.get("midi_port") or ""},
                "soundswitch": data.get("soundswitch") or {}}
+        out["artnet"] = _artnet(data, out["output"], wrong)
+        folders = (data.get("music") or {}).get("folders") or []
+        if not isinstance(folders, list) or not all(isinstance(f, str) and f for f in folders):
+            wrong.append("„music.folders”: lista folderów z muzyką, na przykład [\"D:\\\\Muzyka\"]")
+        out["music"] = {"folders": folders}
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise SettingsError(f"czegoś brakuje albo coś jest nie na swoim miejscu ({error!r})") from None
     if wrong:

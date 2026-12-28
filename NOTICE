@@ -9,5 +9,17 @@ Copyright (c) 2026 QLC+ SoundSwitch Integration contributors,
 licensed under the Apache License, Version 2.0 (LICENSES/Apache-2.0.txt).
 Changes: rewritten from C++ to Python; only the DMX Micro Interface is covered.
 
+lightshow/tempo.py, lightshow/artnet.py, lightshow/ofl.py and lightshow/lampy.py
+contain code adapted from dj-lights (https://github.com/gatordevin/dj-lights,
+lighting/songmap.py, dmx.py, ofl.py and patch.py), Copyright (c) 2026 Devin Willis,
+MIT License (LICENSES/MIT-dj-lights.txt). What was changed is said in each file.
+
+biblioteka/ofl.zip holds fixture definitions of the Open Fixture Library
+(https://github.com/OpenLightingProject/open-fixture-library), unchanged,
+Copyright (c) 2017 Florian & Felix Edelmann, MIT License
+(LICENSES/MIT-open-fixture-library.txt, also inside the zip).
+
+Art-Net(TM) Designed by and Copyright Artistic Licence.
+
 This project is not affiliated with or endorsed by SoundSwitch, VirtualDJ,
-Philips Hue, Govee or Home Assistant. The names belong to their owners.
+Philips Hue, Govee, Home Assistant or Artistic Licence. The names belong to their owners.

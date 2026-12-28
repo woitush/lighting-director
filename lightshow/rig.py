@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 from . import settings
@@ -19,6 +19,13 @@ class Fixture:
     verified: bool = True
     width: int = 0                     # how many DMX channels it takes
     beam: str | None = None            # a laser's colours in the simulator: "green" or "rgb"
+    rest: dict[int, int] = field(default_factory=dict)      # channel -> where it stands all the time (a shutter kept open)
+    dimmer: tuple[int, int] | None = None                   # only this stretch of the dimmer's channel dims; the rest is a strobe
+
+    def level(self, share: float) -> int:
+        """The dimmer's value for this much light, 0..1."""
+        lo, hi = self.dimmer or (0, 255)
+        return 0 if share <= 0 else max(lo, min(hi, round(lo + (hi - lo) * min(1.0, share))))
 
     def __post_init__(self):
         self.width = self.width or max(self.channels.values(), default=1)
@@ -44,13 +51,15 @@ class Rig:
     def of(cls, room: dict) -> "Rig":
         """From checked settings (settings.check)."""
         room = copy.deepcopy(room)
-        fixtures = {lamp["key"]: Fixture(lamp["key"], lamp["kind"], lamp["start"], lamp["pos"], lamp["channels"], True, lamp["width"], lamp["beam"])
+        fixtures = {lamp["key"]: Fixture(lamp["key"], lamp["kind"], lamp["start"], lamp["pos"], lamp["channels"], True, lamp["width"], lamp["beam"],
+                                       lamp["rest"], lamp["dimmer"])
                     for lamp in room["lamps"]}
         smoke = next((f.channels["smoke"] for f in fixtures.values() if f.kind == "fog"), 1)
         cal = {"assign": {"verified": True}, "cob": {"verified": True},
                "head": room["head"] | {"verified": True, "mounts": {lamp["key"]: lamp["hang"] for lamp in room["lamps"] if lamp["kind"] == "head"}},
-               "fog": {"channel": smoke, "on": room["fog_on"], "verified": room["allow"]["fog"]},
+               "heads": {}, "fog": {"channel": smoke, "on": room["fog_on"], "verified": room["allow"]["fog"]},
                "lasers": {"approved": room["laser_looks"] if room["allow"]["lasers"] else []}}
+        cal["heads"] = {lamp["key"]: cal["head"] | lamp["head"] for lamp in room["lamps"] if lamp["head"]}     # of another make than the rest
         return cls(fixtures, {k: room[k] for k in ("room", "crowd_zone", "dj_console", "furniture", "pipes")}, cal, room["allow"])
 
     @property
@@ -77,6 +86,11 @@ class Rig:
 
 
 CONSOLE_Z = 1.0      # the top of the desk
+
+
+def head_of(cal: dict, key: str) -> dict:
+    """What is known about this head: its own numbers, else those all heads share."""
+    return cal.get("heads", {}).get(key) or cal["head"]
 
 
 def _to16(degrees: float, full_range: float) -> int:
@@ -152,7 +166,7 @@ def head_pan_tilt(fx: Fixture, cal: dict, target: tuple[float, float, float],
 
     With a mount in the calibration ("hang" in the settings) the head hangs as it really does; `near`
     is where it points now, so that of the two or three ways to one spot it takes the closest."""
-    head = cal["head"]
+    head = head_of(cal, fx.key)
     vx, vy, vz = (t - p for t, p in zip(target, fx.pos))
     mount = head.get("mounts", {}).get(fx.key)
     if mount:
@@ -169,7 +183,7 @@ def head_pan_tilt(fx: Fixture, cal: dict, target: tuple[float, float, float],
 
 def head_direction(fx: Fixture, cal: dict, pan16: int, tilt16: int) -> tuple[float, float, float]:
     """Unit beam direction for given 16-bit pan and tilt (inverse of head_pan_tilt)."""
-    head = cal["head"]
+    head = head_of(cal, fx.key)
     mount = head.get("mounts", {}).get(fx.key)
     if mount:
         n, u, w = _mount_axes(mount)

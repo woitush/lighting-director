@@ -8,7 +8,7 @@
 //   - furniture casts shadows and cuts beams; soft shade sits in corners and under things;
 //   - lasers draw their picture on the wall and thin sheets of light in the haze; lamps are small models.
 // Room coordinates: x along wall A, y into the room, z up.
-import { decode, headDirection } from "./decode.js";
+import { decode, headDirection, headOf } from "./decode.js";
 import { AIR, beamIn, turn } from "./ruch.js";
 import { roomHit } from "./roomhit.js";
 import { furnish } from "./pokoj.js";
@@ -565,7 +565,7 @@ export function createScene(rig, view, first = "all") {      // first: the view 
       if (!lamp) continue;
       if (s.kind === "laser" || s.kind === "fog") { lamp.set(s.on); continue; }
       if (s.kind === "head") {
-        const h = heads[key] ||= { at: null };
+        const h = heads[key] ||= { at: null, of: headOf(rig.calibration, key) };
         h.want = s.turned;
         if (still || !h.at) { h.at = h.want; lamp.aimDir(s.dir); }
       }
@@ -625,7 +625,7 @@ export function createScene(rig, view, first = "all") {      // first: the view 
     clock += dt; frames++;
     for (const [key, h] of Object.entries(heads)) {
       if (h.at[0] === h.want[0] && h.at[1] === h.want[1]) continue;
-      h.at = turn(h.at, h.want, dt, rig.calibration.head);
+      h.at = turn(h.at, h.want, dt, h.of);
       lamps[key].aimDir(headDirection(rig.calibration, h.at[0], h.at[1], key));
     }
     O.update();

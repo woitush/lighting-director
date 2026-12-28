@@ -47,7 +47,7 @@ def export(show_path, out_dir, fps: int = 40) -> None:
 
 def rig_json(rig: Rig, cal: dict | None = None) -> dict:
     fixtures = [{"key": f.key, "kind": f.kind, "pos": list(f.pos), "verified": f.verified, "start": f.start, "width": f.width, "beam": f.beam, "name": NAMES.get(f.key, f.key),
-                 "channels": {attr: f.start + ch - 1 for attr, ch in f.channels.items()}}
+                 "channels": {attr: f.start + ch - 1 for attr, ch in f.channels.items()}, "dimmer": f.dimmer}
                 for f in rig.fixtures.values()]
     return {"fixtures": fixtures, "calibration": cal or rig.cal, "room": rig.layout, "allow": rig.allow}
 

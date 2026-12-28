@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 
 NAMES = {"par": "PAR", "par_uv": "PAR z UV", "head": "głowa", "cob": "COB", "laser": "laser", "fog": "dym"}
-OUTPUTS = {"stage": "lampy sceny (DMX)", "hue": "Philips Hue", "govee": "Govee", "home_assistant": "Home Assistant"}
+OUTPUTS = {"stage": "lampy sceny (interfejs USB)", "artnet": "lampy sceny (Art-Net)", "hue": "Philips Hue", "govee": "Govee", "home_assistant": "Home Assistant"}
 ALLOW = {"strobe": "stroboskop", "lasers": "lasery", "fog": "dym"}
 
 
@@ -20,6 +20,8 @@ def report(room: dict) -> list[str]:
         x, y, z = lamp["pos"]
         out.append(f"  DMX {lamp['start']:3}–{lamp['start'] + lamp['width'] - 1:<3}  {NAMES[lamp['kind']]:<9} {lamp['name']}  (x {x:g}, y {y:g}, z {z:g})")
     out += ["", f"Światła domowe: {len(room['home']['lights'])}", f"Bazy VirtualDJ: {len(room['virtualdj']['databases'])}"]
+    out += [f"Foldery z muzyką: {len(room['music']['folders'])}"] if room["music"]["folders"] else []
+    out += [f"  UWAGA: nie ma folderu {path}" for path in room["music"]["folders"] if not Path(path).is_dir()]
     out += [f"  UWAGA: nie ma pliku {path}" for path in room["virtualdj"]["databases"] if not Path(path).is_file()]
     say = lambda names, switches: ", ".join(name for key, name in names.items() if switches[key]) or "nic"
     out += ["", f"Prawdziwe lampy, które program może zapalić po starcie z --lampy: {say(OUTPUTS, room['output'])}", f"Dozwolone: {say(ALLOW, room['allow'])}"]

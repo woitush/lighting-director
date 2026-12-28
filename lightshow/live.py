@@ -39,7 +39,7 @@ from .palettes import PALETTES
 from .rig import Rig
 from .safety import guard, risky
 from .serve import SIM, Handler
-from .settings import HOME, KEYS, OUTPUT, VIRTUALDJ
+from .settings import HOME, KEYS, OUTPUT, ROOM, VIRTUALDJ
 from .show import STROBE_MIN_GAP_BARS, load_show, made_safe, validate
 from .vdj_follow import same_track as _same_track
 
@@ -102,6 +102,7 @@ class Live:
         self.vdj_docs: Path | None = None               # Documents\VirtualDJ (Playlists, History)
         self._library: list[dict] | None = None
         self._library_at = -1e9
+        self.music = None                                 # tracks from plain folders (own_music.OwnMusic)
         self.library_lock = threading.Lock()      # the library is read outside self.lock (it is slow)
         from .mixer import DEFAULT as MIX_DEFAULT
         self.mix = dict(MIX_DEFAULT)              # the Występ page's live mixer (never in a show)
@@ -689,6 +690,38 @@ class Live:
     def library(self):
         from .proposals import Library
         return Library(self.tracks, self.shows_dir, self.analysis_dir, self.rig, self.autoloops.bank)
+
+    def take_music(self) -> None:
+        """A track was heard: called by the listening thread."""
+        with self.lock:
+            self._take_music()
+
+    def _take_music(self) -> None:
+        """Under self.lock. The tracks heard from plain folders join the others; VirtualDJ's grid wins."""
+        from . import vdj_db
+        self.tracks = {**self.music.tracks(), **self.from_vdj}
+        self.grids = {key: track.grid for key, track in self.tracks.items()}
+        vdj_db._FOUND.clear()
+        self._library_at = -1e9
+
+    def fix_grid(self, path: str, how: str) -> None:
+        """Under self.lock. The owner's correction of a grid we heard, also in the show he already has."""
+        from .analysis import track_slug
+        if self.music is None:
+            raise ValueError("rytm tego utworu pochodzi z VirtualDJ: popraw go tam")
+        path = self.canonical(path)
+        saved = Path(self.shows_dir) / f"{track_slug(path)}.json"
+        if saved.is_file() and how in ("double", "halve"):
+            raise ValueError("ten utwór ma już zapisany pokaz, a jego klocki liczą się w taktach: tempo zmienia się przed pierwszą poprawką")
+        grid = self.music.fix(path, how)
+        self._take_music()
+        if saved.is_file():
+            data = json.loads(saved.read_text(encoding="utf-8")) | {"first_beat": grid.first_beat}
+            data["track"].pop("beats", None)               # the hits were counted on the old grid
+            part = saved.with_name(saved.name + ".tmp")
+            part.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+            part.replace(saved)
+        self.forget_track(path)
 
     def canonical(self, path: str) -> str:
         """The track's path as the VirtualDJ database has it (VirtualDJ may send it cut or mangled)."""
@@ -1453,6 +1486,11 @@ class LiveHandler(Handler):
                                  float(body.get("quantize", 0) or 0), take=body.get("take"))
                 elif action == "lanes":
                     ed.set_lanes(path, body.get("lanes") or {}, body.get("auto_mute"))
+                elif action == "grid":
+                    try:
+                        live.fix_grid(path, str(body.get("fix", "")))
+                    except (ValueError, OSError) as error:
+                        raise EditorError(str(error))
                 elif action == "contrast":
                     ed.set_contrast(path, body.get("value"), hold=body.get("hold") is True)
                 elif action == "sense":
@@ -1674,6 +1712,17 @@ def on_window_closed(what) -> None:
     ctypes.WinDLL("kernel32").SetConsoleCtrlHandler(on_window_closed.kept, 1)
 
 
+def _stage():
+    """What opens the way to the stage lamps: the USB interface or the Art-Net node of the settings."""
+    if OUTPUT["artnet"]:
+        from .artnet import ArtNet
+        return lambda: ArtNet(ROOM["artnet"]["host"], ROOM["artnet"]["universe"])
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from ssdmx import Micro
+    return Micro
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Pokaz na żywo z panelem operatora")
     parser.add_argument("--show", help="plik pokazu, od którego program zaczyna; bez niego przykładowy utwór")
@@ -1685,7 +1734,7 @@ def main(argv=None) -> None:
     parser.add_argument("--ha", action="store_true", help="światła przez Home Assistant (musi być też włączone w ustawieniach)")
     parser.add_argument("--home", action="store_true", help="lampy Hue i Govee (muszą być też włączone w ustawieniach)")
     args = parser.parse_args(argv)
-    for asked, there, name in ((args.lamps, OUTPUT["stage"], "stage"), (args.ha, OUTPUT["home_assistant"], "home_assistant"),
+    for asked, there, name in ((args.lamps, OUTPUT["stage"] or OUTPUT["artnet"], "stage albo artnet"), (args.ha, OUTPUT["home_assistant"], "home_assistant"),
                                (args.home, OUTPUT["hue"] or OUTPUT["govee"], "hue albo govee")):
         if asked and not there:                       # two keys on purpose: the file and the start
             raise SystemExit(f"Prawdziwe lampy są wyłączone w ustawieniach (output: {name}). Nic nie zostało wysłane.")
@@ -1715,6 +1764,12 @@ def main(argv=None) -> None:
     live.library_dbs, live.vdj_docs = vdj_library.databases(), vdj_library.folder()
     for database in reversed(live.library_dbs):           # the first one named counts first
         live.tracks |= load_tracks(database)
+    if ROOM["music"]["folders"]:
+        from .own_music import OwnMusic
+        live.music = OwnMusic(OUT, ROOM["music"]["folders"], live.take_music)
+        live.library_dbs.append(live.music.database)
+        live.from_vdj = dict(live.tracks)
+        live.take_music()
     live.grids = {key: track.grid for key, track in live.tracks.items()}
     if not args.show:
         example.listen(live)
@@ -1768,6 +1823,8 @@ def main(argv=None) -> None:
                 live.home_out.start()
             if args.ha or args.home or args.lamps:
                 on_window_closed(lambda: lights_out(live))
+            if live.music is not None:
+                live.music.start(live.from_vdj)
             served = True
             server.serve_forever()
         except KeyboardInterrupt:
@@ -1775,17 +1832,16 @@ def main(argv=None) -> None:
         finally:
             live.stop()
             lights_out(live)
+            if live.music is not None:
+                live.music.stop()
             if server is not None:
                 server.shutdown() if served else server.server_close()
             if close_midi:
                 close_midi()
 
     if args.lamps:
-        import sys
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-        from ssdmx import Micro
         from .stage_line import StageLine
-        live.lamp_line = StageLine(Micro, risky=risky(rig).values()).start()
+        live.lamp_line = StageLine(_stage(), risky=risky(rig).values()).start()
         serve(live.lamp_line)
     else:
         serve()

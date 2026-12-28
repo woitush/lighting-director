@@ -1568,7 +1568,11 @@ function panelSections(insp) {
     <div class="seclist" id="seclist"></div>
     ${secDraft ? `<p class="lead">Jeszcze niezapisane: oś i podgląd pokazują poprzednie sekcje.</p><div class="insp-foot tight"><button class="btn btn-ok" id="savesec">Zapisz sekcje i przelicz pokaz</button>
       <button class="btn" id="dropsec">Porzuć zmiany</button></div>` : ""}
-    <div class="card" id="seccard"></div>`;
+    <div class="card" id="seccard"></div>
+    ${st.heard_grid ? `<div class="card" id="rytm"><h3>Rytm: ${+st.bpm.toFixed(1)} BPM</h3>
+      <p class="lead">Usłyszany z pliku${st.heard_grid.steady ? "" : ". Tempo tego utworu się zmienia, więc światła mogą się rozjeżdżać"}${st.heard_grid.sure ? "." : ", początek taktu jest zgadywany."} Popraw, jeśli światła nie trafiają:</p>
+      <div class="secacts">${[["half", "Pół uderzenia dalej"], ["beat", "Uderzenie dalej"], ["double", "Tempo ×2"], ["halve", "Tempo ÷2"]].map(([k, v]) => `<button class="btn btn-sm" data-fix="${k}">${v}</button>`).join("")}</div></div>` : ""}`;
+  for (const b of insp.querySelectorAll("[data-fix]")) b.onclick = async () => { b.blur(); if (await post("/editor/grid", { fix: b.dataset.fix })) { await load(); view = fullView(st.bars); render(); } };
   wireChanged(insp);
   if ($("undotake")) $("undotake").onclick = undoTake;
   const box = $("seclist"); box.classList.toggle("draft", !!secDraft);
