@@ -1,12 +1,24 @@
 # Lighting Director
 
-Program na Windowsa, który **układa i odtwarza pokazy świateł do muzyki**. Słucha utworu, znajduje intro, przerwy i dropy, dobiera do nich kolory i ruch lamp, a Ty poprawiasz to na osi czasu jak w programie do montażu filmów. Wszystko widać w trójwymiarowym symulatorze pokoju, więc **do zabawy nie potrzeba żadnych lamp**.
+![Przykładowy pokój w symulatorze 3D z turkusowymi i różowymi światłami, pod nim oś czasu utworu z częściami intro, przerwa, build, drop i outro](docs/zrzuty/lighting-director-readme.png)
 
-![Edycja: symulator pokoju i oś czasu przykładowego utworu](docs/zrzuty/edycja.jpg)
+Program na Windowsa, który **układa i odtwarza pokazy świateł do muzyki**. Słucha utworu, znajduje intro, przerwy i dropy, dobiera do nich kolory i ruch lamp, a Ty poprawiasz to na osi czasu jak w programie do montażu filmów. Wszystko widać w trójwymiarowym symulatorze pokoju, więc **do zabawy nie potrzeba żadnych lamp**.
 
 *In short: free for noncommercial use; for commercial use please ask first. A Windows app that builds and plays light shows to music, with a timeline editor and a 3D room simulator. It starts as a simulator only; real lamps, strobe, lasers and fog are all off until you switch them on in the settings file. The interface and docs are in Polish. The idea and the testing are mine; AI wrote the code.*
 
 To projekt powstały dla jednego pokoju i jednego zestawu lamp, przerobiony tak, żeby dało się opisać własne. Pomysł i testy moje, kod pisało AI. To pierwsza taka wersja: działa, ale nie jest gotowym produktem. Zobacz, [czego nie umie](#czego-program-nie-umie).
+
+## Film
+
+**Uwaga, migające światło. / Warning: flashing lights.**
+
+<!-- FILM: usuń tę linię i przeciągnij tutaj plik film-poziom.mp4 -->
+
+W tym utworze części zaznaczono ręcznie, a światła ułożył do nich program. Wszystko nagrano w symulatorze, bez prawdziwych lamp.
+
+<sub>Muzyka: „Massive Festival Big Room Drop”, [BudgetPixel AI](https://budgetpixel.com/background-music/massive-festival-big-room-drop-bffed546), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Skrócona i wyciszona na końcu. Utworu nie ma w tym repozytorium.</sub>
+
+![Edycja: symulator pokoju i oś czasu przykładowego utworu](docs/zrzuty/edycja.jpg)
 
 > [!WARNING]
 > **Padaczka światłoczuła.** Program pokazuje migające światło, także na ekranie. Stroboskop jest na początku wyłączony, ale światła i tak pulsują w rytm muzyki. Wyłączony stroboskop **nie** oznacza, że pokaz jest bezpieczny dla osoby z padaczką światłoczułą. Uprzedź gości, zanim włączysz pokaz na prawdziwych lampach.
@@ -88,6 +100,7 @@ Zanim wpuścisz ludzi: stań przy wyłączniku, włącz program i sprawdź lampy
 - Lampy sceny obsługuje tylko przez interfejs USB **SoundSwitch Micro DMX**. Nie ma Art-Net, sACN ani popularnych przejściówek USB–DMX.
 - Działa tylko na Windowsie.
 - Z programów DJ-skich zna tylko VirtualDJ. Bez niego zagrasz w Edycji tylko przykładowy utwór: własną muzykę program bierze z bazy VirtualDJ, razem z tempem.
+- Drop poznaje po przerwie, która go poprzedza. Gdy jej nie usłyszy, na przykład w bardzo krótkim utworze, dropu nie znajdzie. Trafności na prawdziwej muzyce nie mierzyliśmy. Części utworu poprawisz ręcznie w Edycji.
 - Wszystkie ruchome głowy muszą być tego samego typu, a wytwornica dymu może być jedna.
 - Lampy opisujesz w pliku tekstowym. Nie ma okienek ani biblioteki gotowych lamp.
 - Interfejs jest po polsku.
