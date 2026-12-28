@@ -86,7 +86,7 @@ Potem sprawdź plik. To polecenie niczego nie zapala:
 
 Każde pole, podłączenie VirtualDJ, Hue, Govee i Home Assistanta opisuje **[docs/USTAWIENIA.md](docs/USTAWIENIA.md)**.
 
-Folder `dane` jest tylko Twój: są w nim ustawienia, pokazy i klucze do lamp. Git go pomija. Nie wysyłaj go nikomu razem z programem.
+Folder `dane` jest tylko Twój: są w nim ustawienia, pokazy i klucze do lamp. Raz dziennie program odkłada kopię pokazów do `dane/kopie`. Gdy przeniesiesz utwór i VirtualDJ zna już nowe miejsce, pokaz pójdzie za nim po ponownym włączeniu programu. Git go pomija. Nie wysyłaj go nikomu razem z programem.
 
 ## Prawdziwe lampy
 

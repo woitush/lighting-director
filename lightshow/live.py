@@ -1735,6 +1735,9 @@ def main(argv=None) -> None:
         server, served = None, False
         try:                                          # whatever fails from here on, it ends in darkness
             server = make_live_server(live, host, args.port, lamps)
+            from .moved import look_after
+            for path in look_after(Path(live.shows_dir).parent.parent, live.shows_dir, live.analysis_dir, live.tracks):
+                live.forget_track(path)
             print(f"Symulator: http://127.0.0.1:{args.port}/live.html")
             if args.lan:
                 for ip in lan_ips():
