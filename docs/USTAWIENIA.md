@@ -31,7 +31,7 @@ Zasady zapisu: nazwy i teksty w cudzysłowie, liczby z kropką (`2.5`), przecine
 
 Same wpisy w `output` jeszcze niczego nie zapalają. Trzeba też uruchomić program przez `.\Uruchom.cmd --lampy`.
 
-Przeczytaj najpierw [ostrzeżenia](../README.md#lighting-director) o laserze, stroboskopie i dymie.
+Przeczytaj najpierw [ostrzeżenia](../README.pl.md#lighting-director) o laserze, stroboskopie i dymie.
 
 ## Pokój
 

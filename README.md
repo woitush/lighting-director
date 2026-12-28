@@ -1,48 +1,64 @@
 # Lighting Director
 
-![Przykładowy pokój w symulatorze 3D z turkusowymi i różowymi światłami, pod nim oś czasu utworu z częściami intro, przerwa, build, drop i outro](docs/zrzuty/lighting-director-readme.png)
+[Po polsku](README.pl.md)
 
-Program na Windowsa, który **układa i odtwarza pokazy świateł do muzyki**. Słucha utworu, znajduje intro, przerwy i dropy, dobiera do nich kolory i ruch lamp, a Ty poprawiasz to na osi czasu jak w programie do montażu filmów. Wszystko widać w trójwymiarowym symulatorze pokoju, więc **do zabawy nie potrzeba żadnych lamp**.
+![The sample room in the 3D simulator, lit in teal and pink, with the track's timeline below: intro, break, build, drop and outro](docs/zrzuty/lighting-director-readme.png)
 
-*In short: free for noncommercial use; for commercial use please ask first. A Windows app that builds and plays light shows to music, with a timeline editor and a 3D room simulator. It starts as a simulator only; real lamps, strobe, lasers and fog are all off until you switch them on in the settings file. The interface and docs are in Polish. The idea and the testing are mine; AI wrote the code.*
+I wanted a SoundSwitch alternative without a subscription, so I started building one.
 
-To projekt powstały dla jednego pokoju i jednego zestawu lamp, przerobiony tak, żeby dało się opisać własne. Pomysł i testy moje, kod pisało AI. To pierwsza taka wersja: działa, ale nie jest gotowym produktem. Zobacz, [czego nie umie](#czego-program-nie-umie).
+It is a Windows app that **drafts a light show for a specific track and lets you fix it on a timeline**, like editing video. It looks for the intro, breaks and drops, picks colours and movement, and shows everything in a 3D simulator of your room. **You don't need any lamps to try it.**
+
+- **One show for the stage and the room.** DMX lamps, Philips Hue, Govee and Home Assistant lights play together.
+- **Your work stays on top.** The automatic show and your own recorded moves sit side by side. Undo takes back a whole recording in one step.
+- **Follows VirtualDJ**, both decks, also in the middle of a mix.
+- **Runs on your computer.** No account, no subscription, nothing uploaded.
+
+This started as a program for one room and one set of lamps. It is a first public version: it works, but it is not a finished product. The interface is in Polish for now ([a short dictionary](#the-buttons-in-english) is below). The idea and the testing are mine; AI wrote the code.
+
+*Unofficial. Not made, approved or supported by SoundSwitch.*
 
 ## Film
 
-**Uwaga, migające światło. / Warning: flashing lights.**
-
-
+**Warning: flashing lights.** Captions are in Polish.
 
 https://github.com/user-attachments/assets/5dd38e15-f4de-4fef-9ea0-f45f1ab1fd7b
 
+The parts of this track were marked by hand; the program made the lights for them. Recorded in the simulator, no real lamps.
 
+<sub>Music: “Massive Festival Big Room Drop” by [BudgetPixel AI](https://budgetpixel.com/background-music/massive-festival-big-room-drop-bffed546), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Shortened, faded out at the end. The track is not in this repository.</sub>
 
-W tym utworze części zaznaczono ręcznie, a światła ułożył do nich program. Wszystko nagrano w symulatorze, bez prawdziwych lamp.
+## Coming from SoundSwitch?
 
-<sub>Muzyka: „Massive Festival Big Room Drop”, [BudgetPixel AI](https://budgetpixel.com/background-music/massive-festival-big-room-drop-bffed546), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Skrócona i wyciszona na końcu. Utworu nie ma w tym repozytorium.</sub>
+| | |
+|---|---|
+| **Your SoundSwitch Micro DMX** | The only stage interface the program is written for. Close SoundSwitch first: only one program can hold it. The driver in this version has not lit a real lamp yet, see [what is not proven](#what-it-cannot-do-yet) |
+| **Control One and other interfaces** | Not supported |
+| **Your DJ software** | VirtualDJ only. The tempo and the beat grid come from its database |
+| **Your fixtures** | You describe them in a text file: address and channels. No fixture library yet |
+| **Your SoundSwitch shows** | There is an importer, but it needs numbers dug out of your project by hand. Brightness, colours and head positions come over; strobe, lasers, fog and gobos do not come over as they were |
+| **Paid gigs** | Not covered by the free licence. [Ask first](#licence) |
 
-![Edycja: symulator pokoju i oś czasu przykładowego utworu](docs/zrzuty/edycja.jpg)
+If you need something proven for a paid night, stay with what you have. If you play at home and like tinkering, read on.
 
 > [!WARNING]
-> **Padaczka światłoczuła.** Program pokazuje migające światło, także na ekranie. Stroboskop jest na początku wyłączony, ale światła i tak pulsują w rytm muzyki. Wyłączony stroboskop **nie** oznacza, że pokaz jest bezpieczny dla osoby z padaczką światłoczułą. Uprzedź gości, zanim włączysz pokaz na prawdziwych lampach.
+> **Photosensitive epilepsy.** The program shows flashing light, on the screen too. Strobe is off at first, but the lights still pulse with the music. Strobe off does **not** make a show safe for a person with photosensitive epilepsy. Tell your guests before you start.
 >
-> **Laser.** Promień lasera pokazowego może trwale uszkodzić wzrok, także odbity od szyby, lustra albo telewizora. Nigdy nie kieruj go na wysokość oczu, na ludzi, zwierzęta, aparaty ani w niebo. Program **nie wie**, dokąd laser naprawdę świeci, i nie zastąpi osłon ani wyłącznika pod ręką.
+> **Laser.** A show laser can damage eyesight for good, also when reflected by a window, a mirror or a TV. Never aim it at eye level, at people, animals, cameras or the sky. The program does **not know** where a laser really points and does not replace shielding or a switch within reach.
 >
-> **Dym** może włączyć czujkę pożarową i szkodzić osobom z astmą. Wietrz pokój.
+> **Fog** can set off a smoke alarm and harm people with asthma. Air the room.
 
-## Uruchomienie
+## Try it
 
-Potrzebujesz Windowsa 10 lub 11, [Pythona 3.12 lub nowszego](https://www.python.org/downloads/) (sprawdzone na 3.13; przy instalacji zaznacz „Add python.exe to PATH”), przeglądarki z obsługą 3D i internetu.
+You need Windows 10 or 11, [Python 3.12 or newer](https://www.python.org/downloads/) (tested on 3.13; tick “Add python.exe to PATH” when installing), a browser with 3D graphics, and an internet connection.
 
-1. Pobierz repozytorium: zielony przycisk **Code → Download ZIP**, a potem rozpakuj plik.
-2. Kliknij dwa razy **`Uruchom.cmd`**. Za pierwszym razem pobierze potrzebne biblioteki i złoży przykładowy utwór, więc potrwa to dłużej.
-3. W przeglądarce otworzy się Edycja. Naciśnij **spację** albo ▶.
+1. Download the repository: the green **Code → Download ZIP** button, then unpack it.
+2. Double-click **`Uruchom.cmd`** (it means “Run”). The first time it downloads the libraries it needs and composes a sample track, so it takes longer.
+3. The editor opens in your browser. Press **Space** or ▶.
 
-Program działa, dopóki otwarte jest jego czarne okno. Zamknięcie okna go wyłącza.
+The program runs as long as its black window is open. Close the window to stop it.
 
 <details>
-<summary>To samo z wiersza poleceń</summary>
+<summary>The same from the command line</summary>
 
 ```powershell
 python -m venv .venv
@@ -50,74 +66,82 @@ python -m venv .venv
 .venv\Scripts\python -m lightshow.start
 ```
 
-Gdy port 8765 jest zajęty: `.venv\Scripts\python -m lightshow.start --port 8766`.
+If port 8765 is taken: `.venv\Scripts\python -m lightshow.start --port 8766`.
 </details>
 
-### Co obejrzeć najpierw
+![The editor: the room simulator and the timeline of the sample track](docs/zrzuty/edycja.jpg)
 
-- **Edycja**: oś czasu. Kliknij oś, żeby zobaczyć inne miejsce, zmień styl na „techno” albo „disco”, przesuń kontrast. Klawisze Q–I ruszają głowami, 1–8 zmieniają kolory; z włączonym REC nagrywają się na osi.
-- **Występ**: pulpit na żywo z suwakami, błyskiem i natychmiastowym zgaszeniem wszystkiego (Blackout).
-- **Autoloopy, Looki, Pozycje głów**: gotowe wzory, ustawienia i ruchy lamp.
+The sample room, lamps and track are made up. The program composes the music itself, so there are no other people's recordings here.
 
-![Występ: pulpit do prowadzenia świateł na żywo](docs/zrzuty/wystep.jpg)
+### The buttons in English
 
-Przykładowy pokój, lampy i utwór są wymyślone. Muzykę składa sam program przy pierwszym uruchomieniu, nie ma tu cudzych nagrań.
+| Polish | English | |
+|---|---|---|
+| Edycja | Editor | the timeline; click it to jump, drag blocks to change them |
+| Występ | Live | faders, flash and an instant blackout |
+| Sam automat / Razem / Tylko moje | Automatic only / Together / Only mine | what plays |
+| Styl automatu | Automatic style | bigroom, techno or disco |
+| Kontrast, Czułość | Contrast, Sensitivity | how strong the show is and how much it follows the hits |
+| Sekcje: Przerwa | Sections: Break | the other names are the same as in English |
+| Głowy, Dym, Dom, Jasność | Moving heads, Fog, Home lights, Brightness | tracks on the timeline |
+| Wycisz, Cofnij, Zapisano | Mute, Undo, Saved | |
 
-![Widok przykładowego pokoju z zewnątrz](docs/zrzuty/pokoj.jpg)
+With REC on, keys Q–I move the heads and 1–8 change colours while the music plays.
 
-## Własny pokój i własne lampy
+![The live page: faders for running the lights by hand](docs/zrzuty/wystep.jpg)
 
-Przy pierwszym uruchomieniu powstaje plik **`dane/ustawienia.json`**. W nim opisujesz wymiary pokoju, meble, lampy, ich adresy DMX i kanały. Kodu nie trzeba ruszać.
+## Your own room and lamps
+
+The first start makes a file, **`dane/ustawienia.json`**. It holds the size of your room, the furniture, the lamps, their DMX addresses and channels. You don't touch the code.
 
 ```json
 "profiles": {
-  "moj_par": {"kind": "par", "channels": {"intensity": 1, "red": 2, "green": 3, "blue": 4}}
+  "my_par": {"kind": "par", "channels": {"intensity": 1, "red": 2, "green": 3, "blue": 4}}
 },
 "lamps": [
-  {"key": "par_okno", "name": "PAR przy oknie", "profile": "moj_par", "address": 1, "x": 0.5, "y": 0.0, "z": 2.4}
+  {"key": "par_window", "name": "PAR by the window", "profile": "my_par", "address": 1, "x": 0.5, "y": 0.0, "z": 2.4}
 ]
 ```
 
-Potem sprawdź plik. To polecenie niczego nie zapala:
+Then check the file. This lights nothing:
 
 ```powershell
 .venv\Scripts\python -m lightshow.sprawdz
 ```
 
-Każde pole, podłączenie VirtualDJ, Hue, Govee i Home Assistanta opisuje **[docs/USTAWIENIA.md](docs/USTAWIENIA.md)**.
+Every field, and how to connect VirtualDJ, Hue, Govee and Home Assistant, is described in [docs/USTAWIENIA.md](docs/USTAWIENIA.md). It is in Polish; a translator in your browser handles it well enough.
 
-Folder `dane` jest tylko Twój: są w nim ustawienia, pokazy i klucze do lamp. Raz dziennie program odkłada kopię pokazów do `dane/kopie`. Gdy przeniesiesz utwór i VirtualDJ zna już nowe miejsce, pokaz pójdzie za nim po ponownym włączeniu programu. Git go pomija. Nie wysyłaj go nikomu razem z programem.
+The `dane` folder is yours: settings, shows and keys to your lights. Once a day the program puts a copy of your shows in `dane/kopie`. Never send that folder to anyone.
 
-## Prawdziwe lampy
+## Real lamps
 
-Na początku program **nic nie wysyła do lamp**. Żeby świeciły, potrzebne są dwie rzeczy naraz:
+At first the program **sends nothing to any lamp**. It takes two things at once:
 
-1. w `dane/ustawienia.json`, w części `output`, wpisane `true` przy tym, co ma świecić;
-2. uruchomienie z lampami, z PowerShella w folderze programu: `.\Uruchom.cmd --lampy`.
+1. `true` next to what may light, in the `output` part of `dane/ustawienia.json`;
+2. starting it with lamps, from PowerShell in the program's folder: `.\Uruchom.cmd --lampy`.
 
-Stroboskop, lasery i dym włącza się osobno w części `allow`. Dopóki są wyłączone, nie działają ani na lampach, ani w symulatorze, bez względu na pokaz i wciśnięte klawisze. Laser potrzebuje dodatkowo wpisu `laser_looks` z ustawieniem, które sam sprawdzisz.
+Strobe, lasers and fog are allowed separately, in the `allow` part. Until then they stay off, on the lamps and in the simulator, whatever the show says. A laser also needs a `laser_looks` entry with a setting you have checked yourself.
 
-Zanim wpuścisz ludzi: stań przy wyłączniku, włącz program i sprawdź lampy po kolei.
+Before you let people in: stand by the power switch, start the program and check the lamps one by one.
 
-## Czego program nie umie
+## What it cannot do yet
 
-- Lampy sceny obsługuje tylko przez interfejs USB **SoundSwitch Micro DMX**. Nie ma Art-Net, sACN ani popularnych przejściówek USB–DMX.
-- Działa tylko na Windowsie.
-- Z programów DJ-skich zna tylko VirtualDJ. Bez niego zagrasz w Edycji tylko przykładowy utwór: własną muzykę program bierze z bazy VirtualDJ, razem z tempem.
-- Drop poznaje po przerwie, która go poprzedza. Gdy jej nie usłyszy, na przykład w bardzo krótkim utworze, dropu nie znajdzie. Trafności na prawdziwej muzyce nie mierzyliśmy. Części utworu poprawisz ręcznie w Edycji.
-- Wszystkie ruchome głowy muszą być tego samego typu, a wytwornica dymu może być jedna.
-- Lampy opisujesz w pliku tekstowym. Nie ma okienek ani biblioteki gotowych lamp.
-- Interfejs jest po polsku.
-- Bez internetu nie wczyta się widok 3D (biblioteka three.js z jsDelivr i cdnjs) ani kroje pisma (Google Fonts). Pokazów, ustawień i muzyki program nigdzie nie wysyła.
-- Na prawdziwych lampach był używany w jednym pokoju, w wersji sprzed przeróbki na ustawienia. Ta wersja była sprawdzana w symulatorze. Pierwsza próba jej sterownika DMX na prawdziwym interfejsie nie powiodła się (przekroczony czas zapisu), a przyczyna nie jest jeszcze znana. Hue, Govee, Home Assistant i VirtualDJ z cudzymi ustawieniami nie były sprawdzane.
+- **Stage output** goes only through the SoundSwitch Micro DMX. No Art-Net, no sACN, no other USB–DMX adapters.
+- **Windows only.** VirtualDJ is the only DJ program it knows. Without it you can play only the sample track in the editor.
+- **It recognises a drop by the break before it.** When it hears no break, for example in a very short track, it finds no drop. We have not measured how often it is right on real music. You can fix the parts by hand.
+- All moving heads must be of the same type, and there can be one fog machine.
+- Without internet the 3D view (three.js from jsDelivr and cdnjs) and the fonts (Google Fonts) do not load. Shows, settings and music are never sent anywhere.
+- **Not proven:** real lamps were driven in one room, by the version from before it was made configurable. This version was checked in the simulator. The first try of its DMX driver on a real interface failed with a write time-out, and the cause is not known yet. Hue, Govee, Home Assistant and VirtualDJ were not tested with anybody else's settings.
 
-### Później
+**Later, no dates:** a lamp wizard, an `.exe` installer, your own music without VirtualDJ, other DMX interfaces and Art-Net, an English interface, other DJ programs.
 
-Kreator lamp w okienkach, instalator `.exe`, własne utwory bez VirtualDJ, inne interfejsy DMX i Art-Net, strona do sprawdzania lamp po kolei i celowania głowami, tłumaczenie, inne programy DJ-skie.
+## Found a problem?
 
-## Dla programistów
+Open an issue and say what you did and what you saw. Please don't attach the `dane` folder: it can hold keys to your lights.
 
-Serwer w Pythonie jest w `lightshow/`, strony w `sim/` (zwykły JavaScript bez budowania), przykładowy pokój w `przyklad/`. Testy nie potrzebują lamp, muzyki ani VirtualDJ:
+## For programmers
+
+The Python server is in `lightshow/`, the pages in `sim/` (plain JavaScript, no build step), the sample room in `przyklad/`. Tests need no lamps, music or VirtualDJ:
 
 ```powershell
 .venv\Scripts\python -m pip install -r requirements-dev.txt
@@ -125,14 +149,14 @@ Serwer w Pythonie jest w `lightshow/`, strony w `sim/` (zwykły JavaScript bez b
 node --test (Get-ChildItem sim\*.test.mjs).FullName
 ```
 
-Modele językowe mogą proponować pokazy przez serwer MCP: [docs/AGENT.md](docs/AGENT.md).
+Language models can propose shows through an MCP server, and you decide whether to take them: [docs/AGENT.md](docs/AGENT.md) (in Polish). The DMX driver is also a project of its own: [ssdmx](https://github.com/woitush/ssdmx).
 
-## Licencja i cudze materiały
+## Licence
 
-**Prywatnie za darmo**, na licencji [PolyForm Noncommercial 1.0.0](LICENSE): w domu, hobbystycznie, do nauki, w szkole i organizacji charytatywnej. Możesz program zmieniać i przekazywać dalej na tych samych zasadach, razem z linią `Required Notice` z pliku [NOTICE](NOTICE).
+**Free for noncommercial use** under [PolyForm Noncommercial 1.0.0](LICENSE): at home, as a hobby, for study, in schools and charities. You may change it and pass it on under the same terms, with the `Required Notice` line from [NOTICE](NOTICE). The code is open to read, but this is not an open-source licence.
 
-**Chcesz na tym zarabiać?** Sprzedaż, płatny produkt albo płatne imprezy wymagają osobnej zgody. Napisz w zakładce Issues.
+**Want to earn with it?** Selling it, a paid product or paid gigs need separate permission. Ask in Issues.
 
-Z czego program korzysta i na jakich zasadach, opisuje [CUDZE-MATERIALY.md](CUDZE-MATERIALY.md).
+What the program uses and on what terms: [CUDZE-MATERIALY.md](CUDZE-MATERIALY.md).
 
-Projekt nie jest związany z SoundSwitch, VirtualDJ, Philips Hue, Govee ani Home Assistantem. Nazwy należą do ich właścicieli.
+This project is not connected with SoundSwitch, VirtualDJ, Philips Hue, Govee or Home Assistant. The names belong to their owners.
