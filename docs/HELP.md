@@ -6,19 +6,11 @@ The interface is in Polish, so button names are given as you see them, with the 
 
 ## Your first show for your own music
 
-For now the music folder goes into the settings file. There is no window for it yet.
+1. Run `Uruchom.cmd` and click the track title in the editor. This opens **Biblioteka utworów** (Track library).
+2. Expand **Dodaj folder z muzyką** (Add a music folder) and click **Wybierz folder…** (Choose folder). You can also paste a full folder path, such as `D:\Music`, and click **Dodaj** (Add).
+3. Use **Otwórz** (Open) when the first track is ready, or double-click another track in the table. Press **▶** in the editor to see its show.
 
-1. Run `Uruchom.cmd` once, then close its black window. This makes the file `dane\ustawienia.json`.
-2. Open that file in Notepad and find the line `"soundswitch": {}` at the end. Put your music folder above it, with double backslashes and a comma at the end:
-
-   ```json
-   "music": {"folders": ["D:\\Music"]},
-   "soundswitch": {}
-   ```
-
-3. Save the file and start the program again.
-4. In the editor click the track name at the top. A window called “Biblioteka VirtualDJ” (VirtualDJ library) opens. It always has that name, but tracks from your folder are there too. They appear as the program listens to them, about 3 seconds each.
-5. Double-click a track. The program drafts a show for it.
+The library updates as tracks are analysed. The folder is remembered and a restart is unnecessary.
 
 Do you have VirtualDJ? Enter its database instead of a folder and the tempo will be more reliable:
 

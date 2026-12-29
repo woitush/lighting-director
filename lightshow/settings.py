@@ -16,6 +16,8 @@ import math
 import os
 from pathlib import Path
 import shutil
+import tempfile
+import threading
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "przyklad" / "ustawienia.json"
@@ -31,6 +33,7 @@ NEEDED = {"par": ("red", "green", "blue"), "par_uv": ("red", "green", "blue", "u
 ALLOW = ("strobe", "lasers", "fog")
 OUTPUTS = ("stage", "artnet", "hue", "govee", "home_assistant")
 HOME_KINDS = ("spot", "hexa", "glide", "strip", "back")
+_MUSIC_SETTINGS_LOCK = threading.Lock()
 FURNITURE = ("desk", "table", "sofa", "speaker", "cabinet", "door", "window", "plant")
 WHEEL = {"white": 0, "red": 10, "orange": 20, "yellow": 30, "green": 40, "blue": 50, "magenta": 60, "cyan": 70}
 HEAD = {"pan_range_deg": 540.0, "tilt_range_deg": 270.0, "pan_offset_deg": 0.0, "tilt_zero_down": True, "pan_reversed": False, "shutter_open": 255}
@@ -304,6 +307,36 @@ def begin(say=print) -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(EXAMPLE, FILE)
     say(f"Pierwsze uruchomienie: przykładowy pokój zapisałem w {FILE}. Tam opiszesz swój.")
+
+
+def add_music_folder(folder: Path) -> bool:
+    """Keep the original settings on disk and add one path to music.folders."""
+    with _MUSIC_SETTINGS_LOCK:
+        source = FILE if FILE.is_file() else EXAMPLE
+        original = source.read_bytes()
+        data = json.loads(original.decode("utf-8-sig"), object_pairs_hook=_once)
+        check(data)
+        music = data.get("music") or {}
+        saved = list(music.get("folders") or [])
+        target = os.path.normcase(os.path.normpath(str(folder)))
+        if any(os.path.normcase(os.path.normpath(path)) == target for path in saved):
+            return False
+        data["music"] = music | {"folders": [*saved, str(folder)]}
+        FILE.parent.mkdir(parents=True, exist_ok=True)
+        part = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=FILE.parent, delete=False) as out:
+                part = Path(out.name)
+                json.dump(data, out, ensure_ascii=False, indent=2)
+                out.write("\n")
+            current = FILE.read_bytes() if FILE.is_file() else None
+            if current != (original if source == FILE else None):
+                raise OSError("Ustawienia zmieniły się podczas zapisu. Spróbuj jeszcze raz.")
+            os.replace(part, FILE)
+        finally:
+            if part is not None:
+                part.unlink(missing_ok=True)
+        return True
 
 
 ROOM = read()                        # what the rest of the program was started with

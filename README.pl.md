@@ -43,7 +43,7 @@ Potrzebujesz Windowsa 10 lub 11, [Pythona 3.12 lub nowszego](https://www.python.
 
 Program działa, dopóki otwarte jest jego czarne okno. Zamknięcie okna go wyłącza.
 
-**Chcesz od razu swoją muzykę?** Wpisujesz jej folder w pliku ustawień: [krok po kroku](docs/POMOC.md#pierwszy-pokaz-do-własnej-muzyki). Coś nie działa? Zobacz [częste kłopoty](docs/POMOC.md#częste-kłopoty).
+**Chcesz od razu swoją muzykę?** Kliknij tytuł utworu w Edycji i wybierz **Dodaj folder z muzyką**. [Krok po kroku](docs/POMOC.md#pierwszy-pokaz-do-własnej-muzyki). Coś nie działa? Zobacz [częste kłopoty](docs/POMOC.md#częste-kłopoty).
 
 <details>
 <summary>To samo z wiersza poleceń</summary>

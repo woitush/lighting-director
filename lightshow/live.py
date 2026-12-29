@@ -18,10 +18,12 @@ from http.server import ThreadingHTTPServer
 import ipaddress
 import json
 import math
+import os
 from pathlib import Path
 import queue
 import secrets
 import socket
+import stat
 import threading
 import time
 from urllib.parse import urlsplit
@@ -103,6 +105,8 @@ class Live:
         self._library: list[dict] | None = None
         self._library_at = -1e9
         self.music = None                                 # tracks from plain folders (own_music.OwnMusic)
+        self.from_vdj: dict = {}
+        self._music_revision, self._library_music_revision = 0, -1
         self.library_lock = threading.Lock()      # the library is read outside self.lock (it is slow)
         from .mixer import DEFAULT as MIX_DEFAULT
         self.mix = dict(MIX_DEFAULT)              # the Występ page's live mixer (never in a show)
@@ -702,6 +706,7 @@ class Live:
         self.tracks = {**self.music.tracks(), **self.from_vdj}
         self.grids = {key: track.grid for key, track in self.tracks.items()}
         vdj_db._FOUND.clear()
+        self._music_revision += 1
         self._library_at = -1e9
 
     def fix_grid(self, path: str, how: str) -> None:
@@ -1267,6 +1272,12 @@ class LiveHandler(Handler):
             except (LookupError, ValueError) as error:   # ValueError: EditorError, e.g. no beat grid
                 raise Rejected(409, str(error))
             return 200, {"ok": True}, None
+        if path == "/editor/library/music":
+            if not self._local():
+                raise Rejected(403, "folder muzyki można dodać tylko z tego komputera")
+            if self.headers.get_content_type() != "application/json":
+                raise Rejected(415, "oczekiwano JSON")
+            return 200, self._add_music_folder(body), None
         if path.startswith("/editor/"):
             if not self._ok():
                 raise Rejected(403, "brak dostępu — podaj kod")
@@ -1426,7 +1437,8 @@ class LiveHandler(Handler):
         from . import vdj_library
         live, now = self.live, self.live.clock()
         with live.library_lock:
-            if live._library is None or now - live._library_at > 30.0:
+            revision = live._music_revision
+            if live._library is None or now - live._library_at > 30.0 or revision != live._library_music_revision:
                 try:
                     rows = vdj_library.load_library(live.library_dbs)
                 except Exception as error:             # half-written XML and the like
@@ -1435,12 +1447,57 @@ class LiveHandler(Handler):
                 else:
                     live._library = [r | {"show": vdj_library.show_status(r["path"], live.shows_dir, r["has_grid"])}
                                      for r in rows]
+                    live._library_music_revision = revision
                 live._library_at = now
             tracks = live._library
+            music = live.music.status() if self._local() and live.music else None
+            if music is not None and revision != live._music_revision:
+                # The last track can become ready during the library read. Keep the editor polling until it sees it.
+                music["scanning"] = True
         docs = Path(live.vdj_docs) if live.vdj_docs else None
-        return {"tracks": tracks,
+        return {"tracks": tracks, "music": music,
                 "playlists": vdj_library.list_names(docs / "Playlists") if docs else [],
                 "history": vdj_library.list_names(docs / "History", newest_first=True) if docs else []}
+
+    def _add_music_folder(self, body: dict) -> dict:
+        from . import folder_picker, settings
+        from .own_music import OwnMusic
+
+        try:
+            given = folder_picker.pick() if body.get("pick") is True else body.get("folder")
+            if given == "" and body.get("pick") is True:
+                return {"ok": True, "cancelled": True}
+            if not isinstance(given, str) or not given.strip() or "\0" in given:
+                raise ValueError("Wpisz pełną ścieżkę folderu, np. D:\\Muzyka.")
+            folder = Path(given.strip().strip('"'))
+            if not folder.is_absolute():
+                raise ValueError("Wpisz pełną ścieżkę folderu, np. D:\\Muzyka.")
+            # Keep drive letters (including mapped drives) and aliases as entered in VirtualDJ.
+            folder = Path(os.path.normpath(folder))
+            if not stat.S_ISDIR(folder.stat().st_mode):
+                raise ValueError("To jest plik. Wybierz folder z muzyką.")
+            with os.scandir(folder) as entries:
+                next(entries, None)
+            added = settings.add_music_folder(folder)
+        except FileNotFoundError:
+            raise Rejected(404, "Nie ma tego folderu. Sprawdź ścieżkę i czy dysk jest podłączony.") from None
+        except PermissionError:
+            raise Rejected(403, "Brak dostępu do folderu lub pliku ustawień.") from None
+        except (ValueError, RuntimeError) as error:
+            raise Rejected(400, str(error)) from None
+        except (OSError, settings.SettingsError) as error:
+            raise Rejected(409, f"Nie udało się dodać folderu ({error}).") from None
+
+        live = self.live
+        with live.library_lock, live.lock:
+            if live.music is None:
+                live.music = OwnMusic(OUT, [folder], live.take_music)
+                live.library_dbs.append(live.music.database)
+                live._take_music()
+                live.music.start(live.from_vdj)
+            else:
+                live.music.add_folder(folder)
+        return {"ok": True, "folder": str(folder), "added": added}
 
     def _editor_post(self, action: str, body: dict, now: float) -> dict:
         from .analysis import Section
@@ -1764,11 +1821,11 @@ def main(argv=None) -> None:
     live.library_dbs, live.vdj_docs = vdj_library.databases(), vdj_library.folder()
     for database in reversed(live.library_dbs):           # the first one named counts first
         live.tracks |= load_tracks(database)
+    live.from_vdj = dict(live.tracks)
     if ROOM["music"]["folders"]:
         from .own_music import OwnMusic
         live.music = OwnMusic(OUT, ROOM["music"]["folders"], live.take_music)
         live.library_dbs.append(live.music.database)
-        live.from_vdj = dict(live.tracks)
         live.take_music()
     live.grids = {key: track.grid for key, track in live.tracks.items()}
     if not args.show:

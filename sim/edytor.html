@@ -60,6 +60,11 @@
   .lib-top { display: flex; align-items: center; gap: .7rem; padding: .9rem 1.1rem; border-bottom: 1px solid var(--line); }
   .lib-top h2 { margin: 0 .6rem 0 0; font: 700 1.1rem/1 var(--font-c); white-space: nowrap; }
   #libq { flex: 1; background: var(--bg); border: 1px solid var(--line2); border-radius: .4rem; padding: .55rem .75rem; color: var(--text); font: inherit; }
+  .lib-music { padding: .75rem 1.1rem; border-bottom: 1px solid var(--line); }
+  .lib-music form { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-top: .55rem; }
+  .lib-music input { flex: 1; min-width: 12rem; padding: .5rem; border: 1px solid var(--line2); border-radius: .4rem; background: var(--bg); color: var(--text); font: inherit; }
+  .lib-music p { margin: .55rem 0 0; color: var(--muted); overflow-wrap: anywhere; }
+  .lib-music p:empty { margin: 0; }
   .lib-table { flex: 1; overflow: auto; min-height: 0; }
   .lib-table table { width: 100%; min-width: 62rem; table-layout: fixed; border-collapse: collapse; font-size: max(13px, .94rem); }
   .lib-table th { position: sticky; top: 0; background: var(--panel); z-index: 1; text-align: left; font-weight: 600; border-bottom: 1px solid var(--line2); padding: 0; }
@@ -467,7 +472,7 @@
       <a role="tab" aria-selected="false" href="/wystep.html">Występ</a>
     </nav>
     <div class="trackwrap">
-      <button class="track" id="trackbtn" aria-haspopup="dialog" aria-controls="library" title="Biblioteka VirtualDJ">
+      <button class="track" id="trackbtn" aria-haspopup="dialog" aria-controls="library" title="Biblioteka utworów">
         <b id="tname">Łączenie…</b><span class="num" id="tbpm"></span><span class="num" id="tbars"></span><span class="chev" aria-hidden="true">▾</span>
       </button>
     </div>
@@ -580,11 +585,22 @@
     <nav class="lib-nav" id="libnav" aria-label="Listy"></nav>
     <div class="lib-main">
       <div class="lib-top">
-        <h2 id="libtitle">Biblioteka VirtualDJ</h2>
+        <h2 id="libtitle">Biblioteka utworów</h2>
         <input id="libq" type="search" placeholder="Szukaj: wykonawca, tytuł" autocomplete="off" aria-label="Szukaj utworu">
         <button class="btn" id="playing">Utwór z VirtualDJ</button>
         <button class="btn-text" id="libclose">Zamknij</button>
       </div>
+      <details class="lib-music" id="libmusic">
+        <summary>Dodaj folder z muzyką</summary>
+        <form id="musicform">
+          <label for="musicfolder">Ścieżka folderu</label>
+          <input type="text" id="musicfolder" placeholder="D:\Muzyka" autocomplete="off" spellcheck="false">
+          <button class="btn" type="submit" id="musicadd">Dodaj</button>
+          <button class="btn" type="button" id="musicpick">Wybierz folder…</button>
+        </form>
+        <p id="musicstatus" role="status"></p>
+        <button class="btn" id="musicfirst" hidden>Otwórz pierwszy utwór</button>
+      </details>
       <div class="lib-table" id="libtable"><table>
         <colgroup><col class="c-artist"><col><col class="c-bpm"><col class="c-key"><col class="c-len"><col class="c-plays"><col class="c-date"><col class="c-date"><col class="c-show"></colgroup>
         <thead><tr id="libhead"></tr></thead>

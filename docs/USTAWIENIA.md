@@ -223,7 +223,7 @@ Same bazy wystarczą, żeby układać i oglądać pokazy do swojej muzyki w Edyc
 "music": {"folders": ["D:\\Muzyka"]}
 ```
 
-Tej części nie ma w świeżym pliku, trzeba ją dopisać: [krok po kroku](POMOC.md#pierwszy-pokaz-do-własnej-muzyki).
+W Edycji wybierz **Biblioteka utworów → Dodaj folder z muzyką**. Program zapisze ścieżkę w `music.folders` i od razu rozpocznie analizę. Nadal możesz dopisać foldery ręcznie w pliku ustawień. [Krok po kroku](POMOC.md#pierwszy-pokaz-do-własnej-muzyki).
 
 Program raz słucha każdego utworu z tych folderów (z podfolderami) i sam znajduje tempo oraz początek taktu. Trwa to około 3 sekund na utwór i dzieje się w tle. Kolejne utwory pojawiają się w bibliotece Edycji. Czyta mp3, wav, flac, aiff i ogg. Plików nie zmienia.
 

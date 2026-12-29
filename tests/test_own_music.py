@@ -173,3 +173,92 @@ def test_the_folders_in_the_settings():
     assert settings.check(EXAMPLE | {"music": {"folders": ["D:\\Muzyka"]}})["music"]["folders"] == ["D:\\Muzyka"]
     with pytest.raises(settings.SettingsError, match="music.folders"):
         settings.check(EXAMPLE | {"music": {"folders": "D:\\Muzyka"}})
+
+
+def test_add_a_folder_without_restarting_the_editor(tmp_path, monkeypatch, rig):
+    import threading
+    import urllib.error
+    import urllib.request
+    from lightshow import folder_picker, live as module
+    from lightshow.autoloops import load_bank
+    from lightshow.live import Live, make_live_server
+    from conftest import EXAMPLE
+
+    data = tmp_path / "dane"
+    data.mkdir()
+    music = tmp_path / "Moja muzyka żółta"
+    a = song(music / "podfolder" / "Artysta - Próba.wav")
+    b = song(music / "VirtualDJ.wav", 120)
+    original = EXAMPLE | {"virtualdj": {"databases": ["D:\\VirtualDJ\\database.xml"], "midi_port": "Test"}}
+    settings_file = data / "ustawienia.json"
+    settings_file.write_text(json.dumps(original), encoding="utf-8")
+    monkeypatch.setattr(settings, "FILE", settings_file)
+    monkeypatch.setattr(module, "OUT", data)
+    bank = load_bank(rig)
+    live = Live(example.show(rig, bank), rig, rig.cal, autoloops=bank)
+    live.from_vdj = live.tracks = {_norm(b): Track(Grid(bpm=70, first_beat=0.1), 40.0, [], b)}
+    server = make_live_server(live, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/editor/library"
+
+    def post(body, content_type="application/json"):
+        request = urllib.request.Request(url + "/music", json.dumps(body).encode(), {"Content-Type": content_type})
+        try:
+            with urllib.request.urlopen(request, timeout=10) as reply:
+                return reply.status, json.load(reply)
+        except urllib.error.HTTPError as error:
+            return error.code, json.load(error)
+
+    try:
+        monkeypatch.setattr(folder_picker, "pick", lambda: "")
+        assert post({"pick": True}) == (200, {"ok": True, "cancelled": True})
+        assert json.loads(settings_file.read_text()) == original
+        assert post({"pick": True}, "text/plain")[0] == 415
+        assert post({"folder": "relative"})[0] == 400
+        assert post({"folder": str(tmp_path / "missing")})[0] == 404
+        assert post({"folder": a})[0] == 400
+        monkeypatch.setattr(folder_picker, "pick", lambda: str(music))
+        assert post({"pick": True}) == (200, {"ok": True, "folder": str(music), "added": True})
+        assert post({"folder": str(music) + os.sep})[1]["added"] is False
+        wait(live.music)
+        with urllib.request.urlopen(url, timeout=10) as reply:
+            assert any(row["path"] == a and row["has_grid"] for row in json.load(reply)["tracks"])
+        assert live.tracks[_norm(b)].grid.bpm == 70
+        assert live.tracks[_norm(a)].grid.bpm == pytest.approx(126, abs=0.1)
+        assert json.loads(settings_file.read_text(encoding="utf-8")) == original | {"music": {"folders": [str(music)]}}
+        live.local_addresses = ()
+        assert post({"folder": str(music)})[0] == 403
+    finally:
+        if live.music:
+            live.music.stop()
+        server.shutdown(); server.server_close(); live.stop()
+
+
+def test_adding_a_second_folder_during_analysis_queues_another_scan(tmp_path, monkeypatch):
+    import threading
+
+    music = own_music.OwnMusic(tmp_path / "dane", [tmp_path / "pierwszy"])
+    entered, finish = threading.Event(), threading.Event()
+    scans = []
+
+    def scan(elsewhere):
+        scans.append(tuple(music.folders))
+        if len(scans) == 1:
+            entered.set()
+            assert finish.wait(5)
+
+    monkeypatch.setattr(music, "_work", scan)
+    music.start()
+    try:
+        assert entered.wait(5)
+        music.add_folder(tmp_path / "drugi")
+        assert music.status()["scanning"] and len(scans) == 1
+        finish.set()
+        end = time.monotonic() + 5
+        while music.status()["scanning"] and time.monotonic() < end:
+            time.sleep(0.01)
+        assert scans == [(str(tmp_path / "pierwszy"),), (str(tmp_path / "pierwszy"), str(tmp_path / "drugi"))]
+        assert not music.status()["scanning"]
+    finally:
+        finish.set()
+        music.stop()

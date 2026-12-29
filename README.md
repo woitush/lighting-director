@@ -61,7 +61,7 @@ You need Windows 10 or 11, [Python 3.12 or newer](https://www.python.org/downloa
 
 The program runs as long as its black window is open. Close the window to stop it.
 
-**Want your own music right away?** You enter its folder in the settings file: [step by step](docs/HELP.md#your-first-show-for-your-own-music). Something wrong? See [common problems](docs/HELP.md#common-problems).
+**Want your own music right away?** Click the track title in the editor and choose “Dodaj folder z muzyką” (Add a music folder). [Step by step](docs/HELP.md#your-first-show-for-your-own-music). Something wrong? See [common problems](docs/HELP.md#common-problems).
 
 <details>
 <summary>The same from the command line</summary>

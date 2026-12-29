@@ -4,19 +4,11 @@
 
 ## Pierwszy pokaz do własnej muzyki
 
-Na razie folder z muzyką wpisuje się w pliku ustawień. Okna do tego jeszcze nie ma.
+1. Uruchom `Uruchom.cmd` i kliknij tytuł utworu u góry Edycji. Otworzy się **Biblioteka utworów**.
+2. Rozwiń **Dodaj folder z muzyką** i kliknij **Wybierz folder…**. Możesz też wkleić pełną ścieżkę, np. `D:\Muzyka`, i kliknąć **Dodaj**.
+3. Gdy pojawi się przycisk **Otwórz** z tytułem pierwszego utworu, wybierz go albo kliknij dwukrotnie inny utwór w tabeli. Naciśnij **▶** w Edycji, żeby obejrzeć pokaz.
 
-1. Uruchom program raz przez `Uruchom.cmd`, a potem zamknij jego czarne okno. Powstanie plik `dane\ustawienia.json`.
-2. Otwórz ten plik w Notatniku i znajdź na końcu linię `"soundswitch": {}`. Wpisz nad nią folder ze swoją muzyką, z podwójnymi ukośnikami i przecinkiem na końcu:
-
-   ```json
-   "music": {"folders": ["D:\\Muzyka"]},
-   "soundswitch": {}
-   ```
-
-3. Zapisz plik i uruchom program od nowa.
-4. W Edycji kliknij nazwę utworu u góry. Otworzy się okno „Biblioteka VirtualDJ”: nazywa się tak zawsze, ale Twoje utwory z folderu też tam są. Kolejne pojawiają się w miarę słuchania, około 3 sekund na utwór.
-5. Kliknij utwór dwa razy. Program ułoży do niego pokaz.
+Biblioteka aktualizuje się w trakcie analizy. Folder jest zapamiętany i nie trzeba ponownie uruchamiać programu.
 
 Masz VirtualDJ? Wpisz zamiast folderu jego bazę, wtedy tempo będzie pewniejsze: [VirtualDJ w ustawieniach](USTAWIENIA.md#virtualdj).
 

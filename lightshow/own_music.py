@@ -44,6 +44,9 @@ class OwnMusic:
         self.known: dict[str, dict] = {}
         self.left = 0                                     # files still to be listened to
         self._quit, self._child = threading.Event(), None
+        self._running, self._rescan = False, False
+        self._elsewhere: set[str] = set()
+        self._error = None
         try:
             data_ = json.loads(self.file.read_text(encoding="utf-8"))
             self.known = {k: v for k, v in data_.items() if isinstance(v, dict) and {"path", "size", "bpm", "first_beat"} <= set(v)}
@@ -96,54 +99,98 @@ class OwnMusic:
     # ---- listening
     def start(self, elsewhere=()) -> "OwnMusic":
         """`elsewhere`: tracks (as in vdj_db) that have a grid from VirtualDJ already."""
-        threading.Thread(target=self._work, args=(set(elsewhere),), daemon=True, name="muzyka").start()
+        with self.lock:
+            self._elsewhere = set(elsewhere)
+            self._scan()
         return self
+
+    def add_folder(self, folder: Path) -> None:
+        with self.lock:
+            if all(_norm(os.path.normpath(known)) != _norm(str(folder)) for known in self.folders):
+                self.folders.append(str(folder))
+            self._scan()
+
+    def status(self) -> dict:
+        with self.lock:
+            return {"scanning": self._running, "left": self.left, "error": self._error}
+
+    def _scan(self) -> None:
+        """Under self.lock. Let concurrent additions finish on the same worker."""
+        self._rescan, self._error = True, None
+        if not self._running and not self._quit.is_set():
+            self._running = True
+            threading.Thread(target=self._work_pending, daemon=True, name="muzyka").start()
+
+    def _work_pending(self) -> None:
+        while True:
+            with self.lock:
+                if self._quit.is_set() or not self._rescan:
+                    self._running = False
+                    return
+                self._rescan = False
+                elsewhere = self._elsewhere
+            self._work(elsewhere)
 
     def stop(self) -> None:
         self._quit.set()
-        if self._child is not None:
-            self._child.terminate()
+        with self.lock:
+            if self._child is not None and self._child.poll() is None:
+                self._child.terminate()
 
     def _todo(self, elsewhere: set) -> list[str]:
         out = []
-        for path in files(self.folders):
+        with self.lock:
+            folders = self.folders[:]
+            sizes = {key: t["size"] for key, t in self.known.items()}
+        for path in files(folders):
             if _norm(path) in elsewhere:
                 continue
             try:
                 size = os.path.getsize(path)
             except OSError:
                 continue
-            if (t := self.known.get(_norm(path))) is None or t["size"] != size:
+            if sizes.get(_norm(path)) != size:
                 out.append(path)
         return out
 
     def _work(self, elsewhere: set) -> None:
-        todo = self._todo(elsewhere)
-        self.left = len(todo)
-        if not todo:
-            return
-        self.say(f"Słucham utworów z Twoich folderów: {len(todo)}. Kolejne pojawiają się w bibliotece Edycji.")
-        quiet = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            self._child = subprocess.Popen([sys.executable, "-m", "lightshow.own_music"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                           text=True, encoding="utf-8", creationflags=quiet, cwd=Path(__file__).resolve().parent.parent)
-            for path in todo:
-                if self._quit.is_set():
-                    break
-                self._child.stdin.write(json.dumps(path) + "\n"); self._child.stdin.flush()
-                answer = self._child.stdout.readline()
-                if not answer:
-                    break
+            todo = self._todo(elsewhere)
+            with self.lock:
+                self.left = len(todo)
+            if not todo or self._quit.is_set():
+                return
+            self.say(f"Słucham utworów z Twoich folderów: {len(todo)}. Kolejne pojawiają się w bibliotece Edycji.")
+            quiet = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            with subprocess.Popen([sys.executable, "-m", "lightshow.own_music"], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+                                  creationflags=quiet, cwd=Path(__file__).resolve().parent.parent) as child:
                 with self.lock:
-                    self.known[_norm(path)] = json.loads(answer)
-                    self._save()
-                self.left -= 1
-                self.changed()
-            self._child.stdin.close()
+                    self._child = child
+                for path in todo:
+                    if self._quit.is_set():
+                        break
+                    child.stdin.write(json.dumps(path) + "\n")
+                    child.stdin.flush()
+                    answer = child.stdout.readline()
+                    if not answer:
+                        raise OSError("proces odczytujący utwory zakończył się przedwcześnie")
+                    with self.lock:
+                        self.known[_norm(path)] = json.loads(answer)
+                        self._save()
+                        self.left -= 1
+                    self.changed()
+                child.stdin.close()
         except (OSError, ValueError) as error:
             if not self._quit.is_set():
-                self.say(f"UWAGA: przestałem słuchać Twoich folderów ({error}). Resztę dokończę po ponownym włączeniu programu.")
-        self.left = 0
+                message = f"Analiza muzyki przerwana ({error}). Dodaj folder ponownie, żeby wznowić."
+                with self.lock:
+                    self._error = message
+                self.say(message)
+        finally:
+            with self.lock:
+                self.left = 0
+                self._child = None
 
 
 def _listen(path: str) -> dict:

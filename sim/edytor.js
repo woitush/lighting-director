@@ -2,7 +2,7 @@
 // lanes), the live 3D stage, and a context panel that follows what you do: recording, a selected block, or sections.
 // Recording is from the keyboard only, while VirtualDJ plays the track (the server quantises, punches and caps holds).
 import { createScene } from "./scene.js";
-import { filterTracks, sortTracks, fmtDate, fmtLen } from "./library.js";
+import { filterTracks, sortTracks, fmtDate, fmtLen, norm } from "./library.js";
 import { fullView, barToFrac, fracToBar, zoomAt, pan, snap, timeTicks, moveBoundary, splitAt, mergeNext, setKind, toPost,
          dragItem, edgeAt, coveredParts, stackOrder, levelAt, drawnSpan, fmtTime, parseTime, nudge, groupShift, snapDelta, faderParts, faderAt,
          barNear, fmtShort, secToBar as gridSecToBar, dragStyleBlock, styleGaps, centred, barThumb, thumbPan, fineGrid, spare, cutBar, sideBySide } from "./timeline.js";
@@ -2256,18 +2256,72 @@ const COLS = [["artist", "Wykonawca"], ["title", "Tytuł"], ["bpm", "BPM", "n"],
               ["play_count", "Grany", "n"], ["last_play", "Ostatnio", "n"], ["first_seen", "Dodany", "n"], ["show", "Pokaz"]];
 const SHOW_PL = { nagrany: "nagrany", zapisany: "zapisany", wygenerowany: "wygenerowany", brak: "brak" };
 const lib = { data: null, at: 0, view: "all", list: null, listName: "", sort: ["artist", 1], rows: [], sel: 0 };
+let pickedMusic = "", scanningMusic, addingMusic = false;
+let musicFirst = null;
+const libraryLoads = newestOnly();
+async function loadLibrary() {
+  const fresh = libraryLoads();
+  const response = await fetch("/editor/library").catch(() => null);
+  const data = await response?.json().catch(() => null);
+  if (!fresh()) return;
+  if (!response?.ok || !data) {
+    const message = data?.error || "Nie udało się wczytać biblioteki. Sprawdź połączenie z programem.";
+    $("libfoot").textContent = message;
+    if (pickedMusic) $("musicstatus").textContent = message;
+    return;
+  }
+  lib.data = data; lib.at = Date.now();
+  if ($("library").open) { renderLibNav(); renderLibRows(); renderMusic(); }
+}
 async function openLibrary() {
   if (!$("library").open) $("library").showModal();
   $("libq").focus();
-  if (!lib.data || Date.now() - lib.at > 30000) {
-    $("libfoot").textContent = "Wczytuję bibliotekę VirtualDJ…";
-    const data = await fetch("/editor/library").then(r => r.ok ? r.json() : null).catch(() => null);
-    if (!data) { $("libfoot").textContent = "Nie udało się wczytać biblioteki (program bez --vdj albo brak połączenia)."; return; }
-    lib.data = data; lib.at = Date.now();
-  }
-  renderLibNav(); renderLibRows();
+  if (!lib.data || Date.now() - lib.at > 30000 || pickedMusic || lib.data.music?.scanning) {
+    if (!lib.data) $("libfoot").textContent = "Wczytuję bibliotekę…";
+    await loadLibrary();
+  } else { renderLibNav(); renderLibRows(); renderMusic(); }
 }
 function closeLibrary() { $("library").close(); $("trackbtn").focus(); }
+function renderMusic() {
+  clearTimeout(scanningMusic);
+  if (addingMusic) return;
+  const status = lib.data.music;
+  if (pickedMusic) {
+    const root = norm(pickedMusic).replace(/\\+$/, "") + "\\";
+    musicFirst = lib.data.tracks.find(track => track.has_grid && norm(track.path).startsWith(root)) || null;
+    $("musicfirst").hidden = !musicFirst;
+    $("musicfirst").textContent = musicFirst ? `Otwórz: ${musicFirst.title || "pierwszy utwór"}` : "Otwórz pierwszy utwór";
+    $("musicstatus").textContent = status?.error || (status?.scanning
+      ? status.left > 0 ? `Analizuję muzykę. Pozostało plików: ${status.left}.` : "Szukam muzyki w folderze…"
+      : musicFirst ? "Folder jest w bibliotece. Otwórz utwór i naciśnij ▶ w Edycji."
+      : "Folder dodany, ale brak utworu gotowego do odtworzenia. Sprawdź pliki MP3, WAV, FLAC, AIFF lub OGG.");
+  }
+  if (status?.scanning && $("library").open) scanningMusic = setTimeout(loadLibrary, 1400);
+}
+async function addMusic(body) {
+  if (addingMusic) return;
+  addingMusic = true;
+  $("musicadd").disabled = $("musicpick").disabled = true;
+  $("musicstatus").textContent = body.pick ? "Wybierz folder w oknie Windows." : "Sprawdzam folder…";
+  $("musicfirst").hidden = true;
+  const response = await fetch("/editor/library/music", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).catch(() => null);
+  const data = await response?.json().catch(() => null);
+  addingMusic = false;
+  $("musicadd").disabled = $("musicpick").disabled = false;
+  if (!response?.ok || !data?.ok) {
+    $("musicstatus").textContent = data?.error || "Brak połączenia z programem.";
+    return;
+  }
+  if (data.cancelled) { $("musicstatus").textContent = "Anulowano wybór folderu."; return; }
+  pickedMusic = data.folder;
+  $("musicfolder").value = "";
+  $("libq").value = "";
+  lib.view = "all"; lib.listName = ""; lib.list = null; lib.sort = ["artist", 1]; lib.sel = 0;
+  $("musicstatus").textContent = "Folder zapisany. Sprawdzam utwory…";
+  await loadLibrary();
+}
 function renderLibNav() {
   const d = lib.data, item = (view, label, extra = "", name = "") =>
     `<button data-view="${view}" data-name="${esc(name)}" aria-current="${lib.view === view && lib.listName === name}">${label}${extra}</button>`;
@@ -2415,11 +2469,19 @@ async function askLeftovers() {
 }
 $("trackbtn").onclick = openLibrary;
 $("libclose").onclick = closeLibrary;
+$("musicform").onsubmit = e => { e.preventDefault(); addMusic({ folder: $("musicfolder").value }); };
+$("musicpick").onclick = () => addMusic({ pick: true });
+$("musicfirst").onclick = () => {
+  if (!musicFirst) return;
+  closeLibrary();
+  openTrack(musicFirst.path);
+};
+$("library").addEventListener("close", () => clearTimeout(scanningMusic));
 $("library").addEventListener("click", e => { if (e.target === $("library")) closeLibrary(); });
 $("playing").onclick = async () => { closeLibrary(); if (await mayLeave()) { path = null; source = "vdj"; load(); } };
 $("libq").addEventListener("input", () => { clearTimeout($("libq").t); $("libq").t = setTimeout(() => { lib.sel = 0; $("libtable").scrollTop = 0; renderLibRows(); }, 120); });
 $("library").addEventListener("keydown", e => {
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); selectRow(lib.sel + (e.key === "ArrowDown" ? 1 : -1)); }
+  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.target.closest?.("#libmusic")) { e.preventDefault(); selectRow(lib.sel + (e.key === "ArrowDown" ? 1 : -1)); }
   else if (e.key === "Enter" && (e.target === $("libq") || e.target.closest?.("#librows"))) { e.preventDefault(); openRow(lib.sel); }
 });
 
