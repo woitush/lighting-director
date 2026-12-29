@@ -36,8 +36,15 @@ def files(folders) -> list[str]:
     return [found[key] for key in sorted(found)]
 
 
+def _announce(message: str) -> None:
+    try:
+        print(message)
+    except UnicodeEncodeError as error:
+        print(message.encode(error.encoding, errors="replace").decode(error.encoding))
+
+
 class OwnMusic:
-    def __init__(self, data: Path, folders, changed=lambda: None, say=print):
+    def __init__(self, data: Path, folders, changed=lambda: None, say=_announce):
         """`changed`: called (from the listening thread) whenever a track was added or corrected."""
         self.file, self.database, self.folders = Path(data) / "muzyka.json", Path(data) / "muzyka.xml", [str(f) for f in folders]
         self.changed, self.say, self.lock = changed, say, threading.RLock()

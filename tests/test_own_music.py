@@ -175,6 +175,17 @@ def test_the_folders_in_the_settings():
         settings.check(EXAMPLE | {"music": {"folders": "D:\\Muzyka"}})
 
 
+def test_scan_progress_can_be_reported_on_a_legacy_windows_stream(monkeypatch):
+    import io
+    import sys
+
+    raw = io.BytesIO()
+    with io.TextIOWrapper(raw, encoding="cp1252", newline="\n", write_through=True) as output:
+        monkeypatch.setattr(sys, "stdout", output)
+        own_music._announce("Słucham muzyki")
+        assert raw.getvalue() == b"S?ucham muzyki\n"
+
+
 def test_add_a_folder_without_restarting_the_editor(tmp_path, monkeypatch, rig):
     import threading
     import urllib.error
