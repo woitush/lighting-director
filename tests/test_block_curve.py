@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from conftest import CALIBRATION, FIXTURES, LAYOUT, MOVE
+from conftest import MOVE
 from lightshow import curve
 from lightshow.editor import EditorError
 from lightshow.engine import render, to_dmx
@@ -22,7 +22,7 @@ BUILD = [[0, 0.1], [0.75, 0.1], [1, 1.0]]
 
 @pytest.fixture
 def live(tmp_path):
-    rig = Rig.load(FIXTURES, LAYOUT, CALIBRATION)
+    rig = Rig.load()
     lv = Live(load_show(MOVE), rig, rig.cal, code="1")
     lv.shows_dir, lv.analysis_dir = tmp_path / "shows", tmp_path / "analysis"
     grid = lv.show.grid
@@ -222,7 +222,7 @@ def test_the_rest_of_a_blocks_settings(live):
     ed.tune(PATH, 3, {"colors": ["#00ff00", "#0000ff"]})
     strobe, laser, move, palette = ed.state(PATH)["items"]
     assert (strobe["on"], strobe["color"]) == (["heads", "pars"], "#ff0000")
-    assert (laser["laser"], laser["label"]) == ("laser_rgb", "laser RGB")
+    assert (laser["laser"], laser["label"]) == ("laser_rgb", "Laser RGB")
     assert (move["move"]["motion"], move["move"]["cycle"], move["label"]) == ("circle", 0.5, "DJ + CIRCLE")
     assert (palette["swatch"], palette["label"]) == (["#00ff00", "#0000ff"], "własne kolory")
     assert not validate(live.show, live.rig)

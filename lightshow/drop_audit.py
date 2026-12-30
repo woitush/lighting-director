@@ -13,7 +13,8 @@ from statistics import median
 from .analysis import ANALYSIS_DIR, sections_for
 from .audio import STEP, per_bar, sections_from_bass
 from .grid import BEATS_PER_BAR
-from .vdj_db import DEFAULT_DB, _norm, load_tracks
+from .vdj_db import _norm, load_tracks
+from .vdj_library import databases
 
 PAIR_LIMIT = 4.0              # wider diagnostic pairs, deliberately not the hit threshold
 HIT_LIMIT = 1.0
@@ -246,7 +247,7 @@ def main(argv=None):
     parser.add_argument("--database", type=Path, action="append", help="VirtualDJ database.xml; can repeat")
     args = parser.parse_args(argv)
     tracks = {}
-    for database in args.database or [DEFAULT_DB]:
+    for database in args.database or databases():
         for path, track in load_tracks(database).items():
             tracks.setdefault(path, track)
     print(json.dumps(evaluate(args.analysis, tracks), indent=2))
