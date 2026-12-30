@@ -14,7 +14,7 @@ from lightshow.engine import render
 from lightshow.grid import Grid
 from lightshow.live import Live, make_live_server
 from lightshow.rig import Rig
-from lightshow.show import LASER_MAX_BARS, Item, Show, load_show, validate
+from lightshow.show import HOLD_SECONDS, LASER_MAX_BARS, Item, Show, load_show, validate
 from lightshow.vdj_db import Track
 from lightshow.vdj_follow import Follower
 
@@ -67,10 +67,10 @@ def test_a_held_key_lights_its_laser_in_the_simulator_and_never_the_real_one(liv
 def test_a_key_held_too_long_goes_out_by_itself(live):
     desk(live)
     live.audition_key(PATH, "b", True, live.clock())
-    for after, on in ((0.9, True), (1.1, False)):
-        live.clock.now = 1000.0 + after * LASER_MAX_BARS * GRID.seconds_per_bar
-        desk(live)
-        assert (lit(live.frames(live.clock())[0]) == {"laser_green"}) is on
+    for second in range(1, int(HOLD_SECONDS) + 3):
+        live.clock.now = 1000.0 + second
+        live.set_desk(PATH, GRID.seconds_at(40), False, live.clock(), touch=True)
+        assert (lit(live.frames(live.clock())[0]) == {"laser_green"}) is (second <= HOLD_SECONDS)
 
 
 def test_blackout_puts_the_laser_out(live):
@@ -115,20 +115,17 @@ def test_recorded_on_its_own_lane_as_long_as_held(live, key):
 def test_a_recorded_key_never_released_ends_at_the_limit(live):
     ed = live.editor()
     ed.press(PATH, "b", 40, True, "Laser")
-    assert lasers(live)[0].end_bar == 40 + LASER_MAX_BARS
-    ed.press(PATH, "b", 50, False, "Laser")
-    assert lasers(live)[0].end_bar == 40 + LASER_MAX_BARS
+    most = min(40 + HOLD_SECONDS / GRID.seconds_per_bar, ed._end(ed.show(PATH)))
+    assert lasers(live)[0].end_bar == pytest.approx(most)
 
 
-def test_a_block_cannot_be_pulled_past_the_limit(live):
+def test_the_owners_laser_may_be_as_long_as_he_likes(live):
     ed = live.editor()
     ed.press(PATH, "n", 40, True, "Laser")
     ed.press(PATH, "n", 41, False, "Laser")
     index = next(n for n, i in enumerate(ed.show(PATH).items) if i.effect == "laser" and i.layer == "reczne")
-    ed.move_item(PATH, index, 44, 44 + LASER_MAX_BARS)
-    with pytest.raises(EditorError, match="limit"):
-        ed.move_item(PATH, index, 44, 44.25 + LASER_MAX_BARS)
-    assert (lasers(live)[0].start_bar, lasers(live)[0].end_bar) == (44, 44 + LASER_MAX_BARS)
+    ed.move_item(PATH, index, 44, 44 + 10 * LASER_MAX_BARS)
+    assert (lasers(live)[0].start_bar, lasers(live)[0].end_bar) == (44, 44 + 10 * LASER_MAX_BARS)
 
 
 def test_the_lane_is_added_to_an_older_show_above_brightness(live):
@@ -155,8 +152,8 @@ def test_the_page_is_told_which_lasers_are_blocked_on_the_lamps(live):
     assert live.editor().state(PATH)["lasers_blocked"] == ["laser_rgb"]
 
 
-def test_validate_refuses_a_long_laser(live):
-    show = Show({"path": PATH}, GRID, [Item("reczne", "laser", 1, 1.5 + LASER_MAX_BARS, {"laser": "laser_rgb"})])
+def test_validate_refuses_a_long_laser_of_the_automation(live):
+    show = Show({"path": PATH}, GRID, [Item("auto", "laser", 1, 1.5 + LASER_MAX_BARS, {"laser": "laser_rgb"})])
     assert any("laser" in e and "limit" in e for e in validate(show, live.rig))
 
 

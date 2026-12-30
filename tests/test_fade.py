@@ -114,16 +114,16 @@ def test_add_change_move_and_undo(ed, tmp_path):
     n = ed.add_fade(PATH, 33, 49)
     new = item(ed, n)
     assert (new["effect"], new["lane"], new["start"], new["end"]) == ("fade", "Jasność", 33, 49)
-    assert (new["from"], new["to"], new["groups"]) == (1.0, 0.0, ["heads", "pars", "cob"])
-    assert set(new["lamps"]) == {*HEADS, *PARS, *COB} and new["label"] == "Ściemnianie 100–0%"
+    assert (new["from"], new["to"], new["groups"]) == (1.0, 0.0, ["heads", "pars", "cob", "home"])
+    assert set(new["lamps"]) == {*HEADS, *PARS, *COB, "dom"} and new["label"] == "Ściemnianie 100–0%"
     ed.set_fade(PATH, n, level_to=0.3)
     ed.set_fade(PATH, n, groups=["cob", "heads"])
     assert (item(ed, n)["from"], item(ed, n)["to"], item(ed, n)["groups"]) == (1.0, 0.3, ["heads", "cob"])
     ed.move_item(PATH, n, 35, 40)
     saved = json.loads(next((tmp_path / "shows").glob("*.json")).read_text(encoding="utf-8"))
-    assert saved["items"][n]["params"] == {"from": 1.0, "to": 0.3, "groups": ["heads", "cob"], "lane": "Jasność"}
+    assert saved["items"][n]["params"] == {"from": 1.0, "to": 0.3, "groups": ["heads", "cob"], "home": False, "lane": "Jasność"}
     ed.undo(PATH); ed.undo(PATH); ed.undo(PATH)
-    assert (item(ed, n)["to"], item(ed, n)["end"], len(item(ed, n)["groups"])) == (0.0, 49, 3)
+    assert (item(ed, n)["to"], item(ed, n)["end"], len(item(ed, n)["groups"])) == (0.0, 49, 4)
     ed.undo(PATH)
     assert not [i for i in ed.state(PATH)["items"] if i["effect"] == "fade"]
 

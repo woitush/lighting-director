@@ -1,16 +1,25 @@
-# Lighting Director
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/logotyp.svg">
+  <img src="docs/logo/logotyp-jasne-tlo.svg" alt="Lighting Director" width="420">
+</picture>
 
-[Po polsku](README.pl.md)
+# Lighting Director: DMX light shows for DJs, made from your music
 
-![The sample room in the 3D simulator, lit in teal and pink, with the track's timeline below: intro, break, build, drop and outro](docs/zrzuty/lighting-director-readme.png)
+[Po polsku](README.pl.md) · [Questions people ask](#questions-people-ask) · [Try it](#try-it)
+
+**DMX lighting software for Windows that follows VirtualDJ.** It listens to a track, finds its breaks and drops, drafts a light show and lets you fix it on a timeline. Free for home and hobby use.
+
+![The sample room in the 3D simulator, lit in red and blue, with the track's timeline below: intro, break, build, drop and outro](docs/zrzuty/edycja.jpg)
 
 I wanted a SoundSwitch alternative without a subscription, so I started building one.
 
-It is a Windows app that **drafts a light show for a specific track and lets you fix it on a timeline**, like editing video. It looks for the intro, breaks and drops, picks colours and movement, and shows everything in a 3D simulator of your room. **You don't need any lamps to try it.**
+It **drafts a light show for a specific track and lets you fix it on a timeline**, like editing video. It looks for the intro, breaks and drops, picks colours and movement, and shows everything in a 3D simulator of your room. **You don't need any lamps to try it.**
 
 - **One show for the stage and the room.** DMX lamps, Philips Hue, Govee and Home Assistant lights play together.
 - **Your work stays on top.** The automatic show and your own recorded moves sit side by side. Undo takes back a whole recording in one step.
 - **Follows VirtualDJ**, both decks, also in the middle of a mix.
+- **A desk for playing live.** Blackout, strobe, lasers, UV and smoke by hand, groups of lamps muted with one click, and “quiet until the drop”: everything goes dark and comes back by itself when the drop hits. The same buttons work from the pads of a DJ controller (through a VirtualDJ pad page) and over a small local HTTP interface, for a Stream Deck for example.
+- **One picture of the sound.** Bass below the line, voices, synths and hi-hats above it, so you see where a block should land.
 - **Runs on your computer.** No account, no subscription, nothing uploaded.
 
 This started as a program for one room and one set of lamps. It is a first public version: it works, but it is not a finished product. The interface is in Polish for now ([a short dictionary](#the-buttons-in-english) is below). The idea and the testing are mine; AI wrote the code.
@@ -30,6 +39,20 @@ https://github.com/user-attachments/assets/b0dff66b-f936-44b6-bdf0-01d15d87cfe6
 The parts of this track were marked by hand; the program made the lights for them. Recorded in the simulator, no real lamps.
 
 <sub>Music: “Massive Festival Big Room Drop” by [BudgetPixel AI](https://budgetpixel.com/background-music/massive-festival-big-room-drop-bffed546), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Shortened, faded out at the end. The track is not in this repository.</sub>
+
+## Questions people ask
+
+**Is there a VirtualDJ lighting plugin like SoundSwitch?** Lighting Director is a separate Windows program, not a plugin file. VirtualDJ tells it over MIDI what plays and where, so the lights follow your decks. The files for VirtualDJ are in [`vdj/`](vdj).
+
+**Can I control DMX lights from VirtualDJ without a subscription?** Yes, at home. The program has no account and no fee. For the stage it uses a SoundSwitch Micro DMX interface or an Art-Net node.
+
+**Does it make the show by itself?** Yes. It looks for intro, break, build, drop and outro, picks colours, movement and accents, and you change what you like. Your changes are kept for that track.
+
+**Do DMX lamps and Philips Hue work in one show?** Yes: DMX lamps, Hue, Govee and lamps from Home Assistant play together.
+
+**Can I try it without any lamps?** Yes. A 3D simulator of the room runs in the browser, and nothing is sent to a lamp until you allow it.
+
+**Does it work with Serato, rekordbox or Engine DJ?** Not yet. Without VirtualDJ you can play your files in the editor.
 
 ## Coming from SoundSwitch?
 
@@ -75,16 +98,17 @@ python -m venv .venv
 If port 8765 is taken: `.venv\Scripts\python -m lightshow.start --port 8766`.
 </details>
 
-![The editor: the room simulator and the timeline of the sample track](docs/zrzuty/edycja.jpg)
-
-The sample room, lamps and track are made up. The program composes the music itself, so there are no other people's recordings here.
+The sample room, lamps and track in the pictures are made up. The program composes the music itself, so there are no other people's recordings here.
 
 ### The buttons in English
 
 | Polish | English | |
 |---|---|---|
 | Edycja | Editor | the timeline; click it to jump, drag blocks to change them |
-| Występ | Live | faders, flash and an instant blackout |
+| Występ | Live | the desk: faders, live buttons, muted groups, blackout |
+| Cisza do dropu | Quiet until the drop | only Hue stays on; the light comes back at the drop |
+| Puść wszystko | Let go of everything | straight back to the show |
+| Trzymam / Klikam | Hold / Click | how the live buttons work |
 | Sam automat / Razem / Tylko moje | Automatic only / Together / Only mine | what plays |
 | Styl automatu | Automatic style | bigroom, techno or disco |
 | Kontrast, Czułość | Contrast, Sensitivity | how strong the show is and how much it follows the hits |
@@ -145,8 +169,8 @@ Before you let people in: stand by the power switch, start the program and check
 - **It recognises a drop by the break before it.** When it hears no break, for example in a very short track, it finds no drop. We have not measured how often it is right on real music. You can fix the parts by hand.
 - There can be one fog machine, and all lamps have to fit in one DMX universe. Lamps are entered in a text file, there is no wizard.
 - There is no version number and no error log yet. Without a graphics card the 3D view almost stops (about 1 frame per second); ordinary laptops were not measured.
-- Without internet the 3D view (three.js from jsDelivr and cdnjs) and the fonts (Google Fonts) do not load. Shows, settings and music are never sent anywhere.
-- **Not proven:** real lamps were driven in one room, by the version from before it was made configurable. This version was checked in the simulator. The first try of its DMX driver on a real interface failed with a write time-out, and the cause is not known yet. Art-Net was tested on one computer only, and nobody here has plugged in a lamp from the library. Hue, Govee, Home Assistant and VirtualDJ were not tested with anybody else's settings.
+- Without internet the 3D view (three.js from jsDelivr and cdnjs) does not load. Shows, settings and music are never sent anywhere.
+- **Not proven:** the live desk, controller pads and VirtualDJ's equaliser and stems following the lights are new and were checked with a pretend VirtualDJ only. Real lamps were driven in one room, by the version from before it was made configurable. This version was checked in the simulator. The first try of its DMX driver on a real interface failed with a write time-out, and the cause is not known yet. Art-Net was tested on one computer only, and nobody here has plugged in a lamp from the library. Hue, Govee, Home Assistant and VirtualDJ were not tested with anybody else's settings.
 
 **Later, no dates:** a lamp wizard, an `.exe` installer, other DMX interfaces, an English interface, other DJ programs.
 

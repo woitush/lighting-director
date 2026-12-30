@@ -13,8 +13,8 @@ import math
 from .rig import CONSOLE_Z
 from .settings import HEADS
 
-POSITIONS = ("center", "dj", "crossed", "up", "down", "fan", "decenter", "left", "right")
-MOTIONS = ("stop", "circle", "eight", "pan", "tilt", "wave")
+POSITIONS = ("center", "dj", "crossed", "up", "down", "fan", "decenter", "left", "right", "cross_fan", "pillar_pairs")
+MOTIONS = ("stop", "circle", "eight", "pan", "tilt", "wave", "stagger_sweep")
 WAVE_DIP = 0.55            # FALA: each head's dip lasts this share of the cycle
 WAVE_STAGGER = 0.12        # ...and starts this much after the previous head (with four, 4 starts before 1 is back)
 CYCLES = (4, 2, 1, 0.5, 0.25)
@@ -35,6 +35,18 @@ def _cross(a, b):
 
 def _towards(pos, point):
     return _norm(tuple(p - q for p, q in zip(point, pos)))
+
+
+def _opposite_pairs(rig):
+    """(front, back): the heads nearer the front of the room and the rest, counted apart on either side of it, so with
+    four of them these are two opposing pairs. Works with any number of heads."""
+    across = sorted(HEADS, key=lambda h: rig.fixtures[h].pos[0])
+    half, front, back = (len(across) + 1) // 2, [], []
+    for side in (across[:half], across[half:]):
+        side = sorted(side, key=lambda h: rig.fixtures[h].pos[1])
+        front += side[:(len(side) + 1) // 2]
+        back += side[(len(side) + 1) // 2:]
+    return tuple(front), tuple(back)
 
 
 def base_direction(rig, position: str, head: str) -> tuple[float, float, float]:
@@ -69,6 +81,18 @@ def base_direction(rig, position: str, head: str) -> tuple[float, float, float]:
         x = min(max(pos[0] + ox * DECENTER_REACH_M, 0.05), width - 0.05)
         y = min(max(pos[1] + oy * DECENTER_REACH_M, 0.05), depth - 0.05)
         return _towards(pos, (x, y, DECENTER_Z))
+    if position == "cross_fan":
+        front, _ = _opposite_pairs(rig)
+        across, along, height = (0.44, 0.22, 0.73) if head in front else (0.56, 0.78, 0.57)
+        x = zone["x1"] + across * (zone["x2"] - zone["x1"])
+        y = zone["y1"] + along * (zone["y2"] - zone["y1"])
+        return _towards(pos, (x, y, height * room["ceiling_m"]))
+    if position == "pillar_pairs":
+        # A trace of inward lean keeps wall-mounted heads from tracing the wall itself.
+        inset_x, inset_y = min(0.32, width / 4), min(0.32, depth / 4)
+        x = min(max(pos[0], inset_x), width - inset_x)
+        y = min(max(pos[1], inset_y), depth - inset_y)
+        return _towards(pos, (x, y, 0.0))
     raise ValueError(f"nieznana pozycja „{position}”")
 
 
@@ -125,6 +149,13 @@ def move_direction(rig, head: str, spec: dict, beats: float) -> tuple[float, flo
         x_in = (cycles - index * WAVE_STAGGER) % 1.0
         dip = math.sin(math.pi * x_in / WAVE_DIP) ** 2 if x_in < WAVE_DIP else 0.0
         x, y = 0.0, 1.0 - 2.0 * dip
+    elif spec["motion"] == "stagger_sweep":
+        _, back = _opposite_pairs(rig)
+        if head in back:
+            phi -= math.pi / 2
+        if v[2] < 0:
+            v = tuple(-c for c in v)
+        x, y = math.sin(phi), 0.25 * (1.0 - math.cos(phi))
     else:
         x, y = _offset(spec["motion"], phi)
     a = math.tan(math.radians(SIZES[spec["size"]])) * float(spec.get("amp", 1.0))

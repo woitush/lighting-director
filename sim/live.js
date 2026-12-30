@@ -5,7 +5,7 @@ import { createScene } from "./scene.js";
 const $ = id => document.getElementById(id);
 const audio = $("audio");
 const UNVERIFIED = { assign: "które lampy stoją gdzie", head: "ruch i kolory głów", cob: "kanały COB-ów" };
-const NAMES = { strobe: "strobo", fog: "dym", flash: "błysk", blackout: "blackout" };
+const NAMES = { strobe: "strobo", fog: "dym", flash: "błysk", blackout: "blackout", uv: "UV" };
 let scene = null;
 
 function showError(text) {
@@ -78,13 +78,13 @@ stream.onerror = () => { $("tname").textContent = "Brak połączenia z programem
 function chips(status, autoloop) {
   const out = [];
   for (const [name, h] of Object.entries(status.holds)) {
-    if (h.on) out.push(`<span class="chip hot">${NAMES[name]}</span>`);
+    if (h.on) out.push(`<span class="chip hot">${NAMES[name] || name}</span>`);
     else if (h.pause_s > 0) out.push(`<span class="chip">${NAMES[name]}: przerwa ${Math.ceil(h.pause_s)} s</span>`);
   }
   if (autoloop && autoloop.on) out.push(`<span class="chip on">autoloop: ${autoloop.name}</span>`);
   if (status.palette) out.push(`<span class="chip on">kolory: ${status.palette}</span>`);
   if (status.heads) out.push(`<span class="chip on">głowy: ${status.heads}</span>`);
-  if (status.uv) out.push(`<span class="chip on">UV</span>`);
+  if (status.quiet) out.push(`<span class="chip hot">cisza do dropu</span>`);
   if (status.master < 1) out.push(`<span class="chip on">jasność ${Math.round(status.master * 100)}%</span>`);
   return out.join("");
 }

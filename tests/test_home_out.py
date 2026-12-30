@@ -365,7 +365,7 @@ def test_a_blackout_darkens_the_home_lamps_too(rig, held):
             for key in (*PARS, *HEADS):
                 out[key].strobe_hz = 8.0
             return out
-        live._layers = lambda base, bar, beat, now, mixed, real=live._layers: real(shown(), bar, beat, now, mixed)
+        live._layers = lambda base, *rest, real=live._layers: real(shown(), *rest)
     live.transport.set(60.0, True, 0.0)
     for n in range(40):
         live.frames(n / 40)

@@ -3,7 +3,7 @@
 The rules in show.py look at one block at a time; blocks, pads and decks can still add up. This looks at the light that
 is about to go out, on a clock of its own (the track's may stand still, jump or run faster), and keeps:
   - smoke: at most 10 s at a time, then three times as long without (at most 30 s);
-  - a laser: at most 2 bars at a time, then at least a beat dark;
+  - a laser of the automation or an agent: at most 2 bars at a time, then at least a beat dark (the owner's own is his);
   - the whole room flashing 5 times a second or more: at most 2 s, then 8 bars without; past that it melts into a
     steady light. Lamps taking turns (a chase) are no flash of the room, and the user's own strobe is theirs: it
     flashes as long as they want.
@@ -52,6 +52,9 @@ class Warden:
                 state[key].intensity = 0.0
             elif fixture.kind == "fog":
                 self._short(state[key], key, now, FOG_MAX_SECONDS, lambda lit: min(FOG_MAX_PAUSE_S, FOG_PAUSE_FACTOR * lit))
+            elif fixture.kind == "laser" and state[key].own_laser:
+                self._lit.pop(key, None)
+                self._free.pop(key, None)
             elif fixture.kind == "laser":
                 self._short(state[key], key, now, min(LASER_MAX_S, LASER_MAX_BARS * seconds_per_bar), lambda _lit: seconds_per_bar / 4)
         self._room({k: s for k, s in state.items() if rig.fixtures[k].kind in LIGHTS}, now, passed, STROBE_MIN_GAP_BARS * seconds_per_bar, rig.allow["strobe"])

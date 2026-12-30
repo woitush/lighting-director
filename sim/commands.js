@@ -67,9 +67,21 @@ export function outbox(send) {
  *  a clock of the looks that goes on by itself, so the bar comes from the time in the track. */
 export const barOf = (m, grid) => m.playing || !grid ? m.looks_bar : 1 + (m.t - grid.first_beat) * grid.bpm / 240;
 
+/** What pressing a live button does: one that is switched on goes out, whichever way the buttons work now. */
+export const pressDoes = (hold, way) => hold?.latched ? "release" : way === "click" ? "latch" : "hold";
+
+/** What "Puść wszystko" would take off now, in words. Lasers muted for the evening are not among them: they stay. */
+export function letsGo(status, live, names) {
+  const holds = Object.entries(status?.holds || {}).filter(([, h]) => h.on).map(([name]) => names[name] || name);
+  const muted = (status?.muted || []).some(g => g !== "lasers");
+  return [...holds, ...(status?.quiet ? ["cisza"] : []), ...(muted ? ["wyciszenia"] : []), ...(live?.autoloop?.by_you ? ["loop"] : []),
+    ...(status?.palette ? ["kolory"] : []), ...(status?.heads ? ["cel głów"] : []), ...(status?.master < 1 ? ["jasność z telefonu"] : []),
+    ...(live?.preview ? ["podgląd głów"] : []), ...(live?.looks?.active || []).map(a => a.name)];
+}
+
 /** What still lights after "Program": held buttons and looks are not the panel's to put out. */
 export function stillLit(status, looks, names) {
-  const holds = Object.entries(status?.holds || {}).filter(([, h]) => h.on).map(([name]) => names[name] || name);
+  const holds = Object.entries(status?.holds || {}).filter(([name, h]) => h.on && name !== "uv").map(([name]) => names[name] || name);
   return [...holds, ...(looks?.active || []).filter(a => !a.hidden).map(a => a.name)];
 }
 export const backToShow = lit => lit.length ? `Wróciło do pokazu. Dalej działa: ${lit.join(", ")}.` : "Wszystko wróciło do pokazu.";

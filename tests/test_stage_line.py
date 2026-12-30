@@ -219,3 +219,15 @@ def test_the_strips_say_why_they_left(live):
     (row,) = live.lines()
     assert not row["joining"] and row["why"].startswith("ktoś zgasił światła") and "włączeniu programu" in row["why"]
     live.ha = None
+
+
+@pytest.mark.parametrize("error, said", [
+    ("SoundSwitch is running; close it first", "SoundSwitch jest włączony"),
+    ("CreateFile failed: Windows error 2 (x)", "kabel USB"),
+    ("CreateFile failed: Windows error 5 (x)", "inny program"),
+    ("WinUsb_WritePipe failed: Windows error 121 (x)", "wyjmij go z USB"),
+    ("WinUsb_Initialize failed: Windows error 1 (x)", "sterownik"),
+])
+def test_the_reason_is_the_real_one(error, said):
+    from lightshow.stage_line import reason
+    assert said in reason(RuntimeError(error))

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lighting Director: DMX light shows for DJs, made from your music</title>
+<meta name="description" content="Free DMX lighting software for Windows that follows VirtualDJ. It finds the drops in a track, drafts a light show and lets you edit it on a timeline. With a 3D simulator, Philips Hue, Govee and Art-Net.">
+<link rel="canonical" href="https://woitush.github.io/lighting-director/">
+<link rel="icon" href="logo/ikona.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Lighting Director: DMX light shows for DJs">
+<meta property="og:description" content="It finds the drops in a track, drafts a light show and lets you edit it on a timeline. Follows VirtualDJ. Free for home and hobby use.">
+<meta property="og:url" content="https://woitush.github.io/lighting-director/">
+<meta property="og:image" content="https://woitush.github.io/lighting-director/logo/karta.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Lighting Director","applicationCategory":"MultimediaApplication","operatingSystem":"Windows 10, Windows 11","description":"DMX lighting software that makes light shows from music and follows VirtualDJ, with a timeline editor and a 3D simulator.","url":"https://woitush.github.io/lighting-director/","downloadUrl":"https://github.com/woitush/lighting-director","softwareHelp":"https://github.com/woitush/lighting-director/blob/main/docs/HELP.md","license":"https://polyformproject.org/licenses/noncommercial/1.0.0/","inLanguage":"pl","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"}}
+</script>
+<style>
+  :root { --bg: #111318; --panel: #1b1e24; --line: #30343c; --text: #e9ecf1; --muted: #a3aab6; --violet: #a78bfa; --teal: #34c7bd; --amber: #f7b23d; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 1.06rem/1.6 Inter, "Segoe UI", system-ui, sans-serif; }
+  main, header, footer { max-width: 60rem; margin: 0 auto; padding: 0 1.4rem; }
+  header { padding-top: 3.4rem; }
+  header img { width: min(22rem, 80%); height: auto; display: block; }
+  h1 { font-size: clamp(1.9rem, 5vw, 3rem); line-height: 1.12; letter-spacing: -.02em; margin: 2.2rem 0 .8rem; max-width: 22ch; text-wrap: balance; }
+  h2 { font-size: 1.5rem; line-height: 1.25; margin: 3.2rem 0 .8rem; }
+  h3 { font-size: 1.06rem; margin: 1.6rem 0 .2rem; }
+  p { max-width: 42rem; margin: .4rem 0 1rem; } .lead { font-size: 1.2rem; color: var(--muted); }
+  a { color: var(--violet); } a:focus-visible { outline: 2px solid var(--violet); outline-offset: 3px; }
+  .go { display: inline-block; margin: .6rem 1rem .4rem 0; padding: .75rem 1.25rem; border-radius: .5rem; background: var(--violet); color: #15111f; font-weight: 650; text-decoration: none; }
+  .go.quiet { background: none; color: var(--text); border: 1px solid var(--line); }
+  figure { margin: 2.4rem 0; } figure img { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: .6rem; }
+  figcaption { color: var(--muted); font-size: .94rem; margin-top: .5rem; }
+  ul { padding-left: 1.1rem; max-width: 42rem; } li { margin: .35rem 0; } li::marker { color: var(--teal); }
+  .warn { border-left: 4px solid var(--amber); background: var(--panel); padding: .9rem 1.2rem; max-width: 42rem; }
+  footer { color: var(--muted); font-size: .94rem; padding-top: 2.5rem; padding-bottom: 3rem; }
+</style>
+</head>
+<body>
+<header>
+  <img src="logo/logotyp.svg" alt="Lighting Director" width="420" height="96">
+  <h1>Light shows for DJs, made from your music</h1>
+  <p class="lead">DMX lighting software for Windows that follows VirtualDJ. It listens to a track, finds the breaks and drops, drafts a show and lets you fix it on a timeline.</p>
+  <a class="go" href="https://github.com/woitush/lighting-director">Get it on GitHub</a><a class="go quiet" href="#po-polsku" lang="pl">Po polsku</a>
+</header>
+<main>
+  <figure><img src="zrzuty/edycja.jpg" alt="The editor: a 3D simulator of a room with coloured lights, and below it the timeline of a track with its parts, sound and light tracks" width="1920" height="1080">
+    <figcaption>The editor with the made-up sample room. No lamps are needed to try it.</figcaption></figure>
+
+  <h2>What it does</h2>
+  <ul>
+    <li>Makes a show for each track: colours, moving heads, accents and strobe that belong to its intro, break, build and drop.</li>
+    <li>Lets you change everything on a timeline, or record moves from the keyboard while the music plays.</li>
+    <li>Follows both VirtualDJ decks, also while you mix.</li>
+    <li>Plays DMX lamps, Philips Hue, Govee and Home Assistant lights together.</li>
+    <li>Gives you a desk for the night: blackout, lasers, UV, smoke, muted groups, and dark until the drop. From the screen, controller pads or a Stream Deck.</li>
+  </ul>
+
+  <h2>Questions people ask</h2>
+  <h3>Is there a VirtualDJ lighting plugin like SoundSwitch?</h3>
+  <p>Lighting Director is a separate program, not a plugin file. VirtualDJ tells it over MIDI what plays and where, so the lights follow your decks.</p>
+  <h3>Can I control DMX lights without a subscription?</h3>
+  <p>Yes, at home and as a hobby. There is no account and no fee. The stage is driven through a SoundSwitch Micro DMX interface or an Art-Net node.</p>
+  <h3>Do I need lamps?</h3>
+  <p>No. The 3D simulator runs in your browser, and nothing is sent to a lamp until you allow it.</p>
+  <h3>Is it finished?</h3>
+  <p>No. It is a first public version by one person, with a Polish interface and without an installer. Most of it was checked in the simulator only. The <a href="https://github.com/woitush/lighting-director#what-it-cannot-do-yet">list of what it cannot do yet</a> is honest.</p>
+
+  <p class="warn"><strong>Flashing lights and lasers.</strong> Shows flash, on the screen too. Strobe, lasers and fog are off until you switch them on. Read the warnings before you connect real lamps.</p>
+
+  <section lang="pl" id="po-polsku">
+    <h2>Po polsku</h2>
+    <p>Lighting Director to darmowy do domu i hobby program na Windowsa do świateł DMX. Słucha utworu, znajduje przerwy i dropy, układa pokaz i pozwala go poprawić na osi czasu. Idzie za deckami VirtualDJ, a lampy sceny grają razem z Philips Hue, Govee i Home Assistant. Do próby wystarczy symulator 3D, bez żadnych lamp.</p>
+    <p><a href="https://github.com/woitush/lighting-director/blob/main/README.pl.md">Opis i uruchomienie po polsku</a></p>
+  </section>
+</main>
+<footer>
+  <p>Free for noncommercial use, <a href="https://github.com/woitush/lighting-director/blob/main/LICENSE">PolyForm Noncommercial 1.0.0</a>. Not made by, or connected with, SoundSwitch, VirtualDJ, Philips Hue, Govee or Home Assistant.</p>
+</footer>
+</body>
+</html>

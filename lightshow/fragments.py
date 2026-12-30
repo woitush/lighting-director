@@ -3,13 +3,14 @@
 A fragment is a file `<id>.json` in shows/fragmenty: {"name", "bars", "lamps": {key: {"level": [[bar, 0..1], ...],
 "color": [[from, to, "#rrggbb", "#rrggbb"], ...]}}}, bars counted from 1. Two points on the same bar are a jump.
 The block (effect "fragment", params {"fragment": id, "from_bar": x}) plays it from bar x, wherever the block stands,
-so it can be moved, copied, cut and covered like any other.
+so it can be moved, copied, cut and covered like any other. A transition template also stores a time scale.
 """
 
 from __future__ import annotations
 
 from bisect import bisect_right
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,33 @@ from .settings import DATA
 FOLDER = Path(os.environ.get("LIGHTSHOW_FRAGMENTS", DATA / "shows" / "fragmenty"))
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
 _cache: dict[str, tuple] = {}
+
+
+def time_scale(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+
+
+def scene_fragment(name, rig) -> dict | None:
+    """A fixture sequence with ordinary scene channels only, suitable for retiming."""
+    data = load(name)
+    if not data or not data["lamps"]:
+        return None
+    if any(key not in rig.fixtures or rig.fixtures[key].kind not in ("par", "par_uv", "head", "cob")
+           for key in data["lamps"]):
+        return None
+    return data
+
+
+def revision(name: str) -> str | None:
+    """Version of the local fragment a preview depends on, including external file edits."""
+    if not isinstance(name, str) or not _ID.fullmatch(name):
+        return None
+    try:
+        file = Path(FOLDER) / f"{name}.json"
+        stat = file.stat()
+        return f"{stat.st_mtime_ns}:{stat.st_size}"
+    except OSError:
+        return None
 
 
 def load(name: str, seconds_per_bar: float | None = None) -> dict | None:
@@ -35,11 +63,15 @@ def load(name: str, seconds_per_bar: float | None = None) -> dict | None:
             _cache[name] = ((str(file), stamp), _index(data), {})
         _, data, faster = _cache[name]
         if seconds_per_bar and data.get("bpm") and seconds_per_bar < 0.98 * 240 / data["bpm"]:
-            tempo = round(seconds_per_bar, 2)
-            if tempo not in faster:
+            tempo = max(0.01, round(seconds_per_bar, 2))
+            filtered = faster.get(tempo)
+            if filtered is None:
                 from .flicker import calm
-                faster[tempo] = _index(data | {"lamps": calm(data["lamps"], tempo)})
-            return faster[tempo]
+                if len(faster) >= 16:
+                    faster.pop(next(iter(faster), None), None)
+                filtered = _index(data | {"lamps": calm(data["lamps"], tempo)})
+                faster[tempo] = filtered
+            return filtered
         return data
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         return None
@@ -72,12 +104,17 @@ def color_at(lamp: dict, bar: float) -> tuple[float, float, float]:
 
 
 def fragment(ctx: Ctx) -> None:
-    data = load(ctx.params.get("fragment"), ctx.seconds_per_bar)
+    factor = ctx.params.get("time_scale", 1.0)
+    if not time_scale(factor):
+        return
+    tempo = ctx.seconds_per_bar * factor if ctx.seconds_per_bar is not None else None
+    data = load(ctx.params.get("fragment"), tempo)
     if data is None:
         return
-    bar = float(ctx.params.get("from_bar", 1.0)) + ctx.bar - ctx.item.start_bar
+    origin = float(ctx.params.get("from_bar", 1.0))
+    bar = origin + ctx.bar - ctx.item.start_bar if factor == 1 else origin + (ctx.bar - ctx.item.start_bar) / factor
     for key, lamp in data["lamps"].items():
-        if key in ctx.frame:
+        if key in ctx.frame and ("time_scale" not in ctx.params or ctx.rig.fixtures[key].kind in ("par", "par_uv", "head", "cob")):
             _set(ctx, key, level_at(lamp, bar), color_at(lamp, bar))
 
 
@@ -85,4 +122,6 @@ def begin_later(params: dict, bars: float) -> dict:
     """The params of a block whose beginning was cut off by `bars`: the rest plays on as it did."""
     if params.get("look") == "hit":                        # a flash of the home lamps goes on fading
         return params | {"skip": params.get("skip", 0.0) + bars}
-    return params | {"from_bar": params.get("from_bar", 1.0) + bars} if "fragment" in params else params
+    if "fragment" not in params:
+        return params
+    return params | {"from_bar": params.get("from_bar", 1.0) + bars / params.get("time_scale", 1.0)}

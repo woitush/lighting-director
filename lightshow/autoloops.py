@@ -152,12 +152,14 @@ class Player:
         self._step(-1)
 
     def current(self, bar: float) -> tuple[str, int] | None:
-        if not self.on:
+        if not self.on or not self._slots():          # an empty bank plays nothing; it never stops the lights
             return None
         phrase = math.floor((bar - 1.0) / PHRASE_BARS)
         if self.phrase is not None and phrase != self.phrase and not self.repeat:
             self._step(+1)
         self.phrase = phrase
+        if self.choice not in self._slots():
+            self._step(+1)
         return self.choice
 
     def status(self, bar: float) -> dict:

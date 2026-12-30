@@ -5,16 +5,68 @@
   <map value="BPM_1" action="deck 1 get_bpm" />
   <map value="POS_1" action="deck 1 get_position" />
   <map value="FADER_1" action="deck 1 level" />
+  <map value="EQ_HIGH_1" action="deck 1 eq_high" />
+  <map value="EQ_MID_1" action="deck 1 eq_mid" />
+  <map value="EQ_LOW_1" action="deck 1 eq_low" />
+  <map value="FILTER_1" action="deck 1 filter" />
+  <map value="FILTER_ENABLED_1" action="deck 1 filter_activate" />
+  <map value="FILTER_FX_1" action="deck 1 filter_label 'name'" />
+  <map value="FREQ_LOW_1" action="deck 1 stem 'FreqLo'" />
+  <map value="KICK_1" action="deck 1 stem 'Kick'" />
   <map value="PLAY_1" action="deck 1 play" />
   <map value="AUDIBLE_1" action="deck 1 is_audible" />
+  <map value="STEMS_READY_1" action="deck 1 has_stems 'ready'" />
   <map value="FILE_1" action="deck 1 get_filepath" />
   <map value="TIME_2" action="deck 2 get_time elapsed absolute 1000" />
   <map value="TIMEP_2" action="deck 2 get_time elapsed 1000" />
   <map value="BPM_2" action="deck 2 get_bpm" />
   <map value="POS_2" action="deck 2 get_position" />
   <map value="FADER_2" action="deck 2 level" />
+  <map value="EQ_HIGH_2" action="deck 2 eq_high" />
+  <map value="EQ_MID_2" action="deck 2 eq_mid" />
+  <map value="EQ_LOW_2" action="deck 2 eq_low" />
+  <map value="FILTER_2" action="deck 2 filter" />
+  <map value="FILTER_ENABLED_2" action="deck 2 filter_activate" />
+  <map value="FILTER_FX_2" action="deck 2 filter_label 'name'" />
+  <map value="FREQ_LOW_2" action="deck 2 stem 'FreqLo'" />
+  <map value="KICK_2" action="deck 2 stem 'Kick'" />
   <map value="PLAY_2" action="deck 2 play" />
   <map value="AUDIBLE_2" action="deck 2 is_audible" />
+  <map value="STEMS_READY_2" action="deck 2 has_stems 'ready'" />
   <map value="FILE_2" action="deck 2 get_filepath" />
   <map value="CROSS" action="crossfader" />
+  <map value="FREQ_MID_1" action="deck 1 stem 'FreqMid'" />
+  <map value="FREQ_HIGH_1" action="deck 1 stem 'FreqHi'" />
+  <map value="STEM_LEVELS_READY_1" action="deck 1 has_stems 'ready'" />
+  <map value="FREQ_MID_2" action="deck 2 stem 'FreqMid'" />
+  <map value="FREQ_HIGH_2" action="deck 2 stem 'FreqHi'" />
+  <map value="STEM_LEVELS_READY_2" action="deck 2 has_stems 'ready'" />
+  <map value="HEARD_KICK_1" action="deck 1 mute_stem 'Kick' ? constant 0% : deck 1 stem 'Kick'" />
+  <map value="HEARD_HIHAT_1" action="deck 1 mute_stem 'HiHat' ? constant 0% : deck 1 stem 'HiHat'" />
+  <map value="HEARD_BASS_1" action="deck 1 mute_stem 'Bass' ? constant 0% : deck 1 stem 'Bass'" />
+  <map value="HEARD_INSTRU_1" action="deck 1 mute_stem 'Instru' ? constant 0% : deck 1 stem 'Instru'" />
+  <map value="HEARD_VOCAL_1" action="deck 1 mute_stem 'Vocal' ? constant 0% : deck 1 stem 'Vocal'" />
+  <map value="HEARD_RHYTHM_1" action="deck 1 mute_stem 'Rhythm' ? constant 0% : deck 1 stem 'Rhythm'" />
+  <map value="HEARD_KICK_2" action="deck 2 mute_stem 'Kick' ? constant 0% : deck 2 stem 'Kick'" />
+  <map value="HEARD_HIHAT_2" action="deck 2 mute_stem 'HiHat' ? constant 0% : deck 2 stem 'HiHat'" />
+  <map value="HEARD_BASS_2" action="deck 2 mute_stem 'Bass' ? constant 0% : deck 2 stem 'Bass'" />
+  <map value="HEARD_INSTRU_2" action="deck 2 mute_stem 'Instru' ? constant 0% : deck 2 stem 'Instru'" />
+  <map value="HEARD_VOCAL_2" action="deck 2 mute_stem 'Vocal' ? constant 0% : deck 2 stem 'Vocal'" />
+  <map value="HEARD_RHYTHM_2" action="deck 2 mute_stem 'Rhythm' ? constant 0% : deck 2 stem 'Rhythm'" />
+  <map value="PAD_1" action="var '$ld_pad1'" />
+  <map value="PAD_2" action="var '$ld_pad2'" />
+  <map value="PAD_3" action="var '$ld_pad3'" />
+  <map value="PAD_4" action="var '$ld_pad4'" />
+  <map value="PAD_5" action="var '$ld_pad5'" />
+  <map value="PAD_6" action="var '$ld_pad6'" />
+  <map value="PAD_7" action="var '$ld_pad7'" />
+  <map value="PAD_8" action="var '$ld_pad8'" />
+  <map value="PAD_9" action="var '$ld_pad9'" />
+  <map value="PAD_10" action="var '$ld_pad10'" />
+  <map value="PAD_11" action="var '$ld_pad11'" />
+  <map value="PAD_12" action="var '$ld_pad12'" />
+  <map value="PAD_13" action="var '$ld_pad13'" />
+  <map value="PAD_14" action="var '$ld_pad14'" />
+  <map value="PAD_15" action="var '$ld_pad15'" />
+  <map value="PAD_16" action="var '$ld_pad16'" />
 </mapper>

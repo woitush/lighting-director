@@ -2,8 +2,7 @@
 
 Faders (0..1): auto (what the automation lights), manual (what your recordings light), heads, pars, cob.
 Knobs: move_rate (0.25..2: how fast heads move), move_size (0..1.5: how wide), strobe_rate (0.25..2),
-fog (0.2..1: how much smoke the button gives);
-lasers: 0 keeps every laser dark for the evening. The
+fog (0.2..1: how much smoke the button gives). Which groups shine at all: pult.py. The
 safety rules come after the mixer (operator, guard) and the strobe never passes STROBE_MAX_HZ here either.
 """
 
@@ -15,9 +14,9 @@ from .effects import COBS, HEADS, PARS, FixtureState
 from .show import STROBE_MAX_HZ
 
 DEFAULT = {"auto": 1.0, "manual": 1.0, "heads": 1.0, "pars": 1.0, "cob": 1.0,
-           "move_rate": 1.0, "move_size": 1.0, "strobe_rate": 1.0, "fog": 1.0, "lasers": 1.0}
+           "move_rate": 1.0, "move_size": 1.0, "strobe_rate": 1.0, "fog": 1.0}
 RANGES = {"auto": (0.0, 1.0), "manual": (0.0, 1.0), "heads": (0.0, 1.0), "pars": (0.0, 1.0), "cob": (0.0, 1.0),
-          "move_rate": (0.25, 2.0), "move_size": (0.0, 1.5), "strobe_rate": (0.25, 2.0), "fog": (0.2, 1.0), "lasers": (0.0, 1.0)}
+          "move_rate": (0.25, 2.0), "move_size": (0.0, 1.5), "strobe_rate": (0.25, 2.0), "fog": (0.2, 1.0)}
 GROUPS = {"heads": HEADS, "pars": PARS, "cob": COBS}
 
 

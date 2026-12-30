@@ -8,8 +8,17 @@
   <digit cc="0x16" cclsb="0x16" ccmsb="0x17" base="128" multiply="100" name="BPM_1" channel="0" />
   <led cc="0x18" name="POS_1" channel="0" />
   <bar cc="0x19" min="0" max="127" name="FADER_1" channel="0" />
+  <bar cc="0x1A" min="0" max="127" name="EQ_HIGH_1" channel="0" />
+  <bar cc="0x1B" min="0" max="127" name="EQ_MID_1" channel="0" />
+  <bar cc="0x1C" min="0" max="127" name="EQ_LOW_1" channel="0" />
+  <bar cc="0x1D" min="0" max="127" name="FILTER_1" channel="0" />
+  <bar cc="0x1E" min="0" max="127" name="FREQ_LOW_1" channel="0" />
+  <bar cc="0x1F" min="0" max="127" name="KICK_1" channel="0" />
   <led note="0x10" name="PLAY_1" channel="0" />
   <led note="0x11" name="AUDIBLE_1" channel="0" />
+  <led note="0x12" name="STEMS_READY_1" channel="0" />
+  <led cc="0x31" name="FILTER_ENABLED_1" channel="0" sendstatic="true" />
+  <text sysex="F07D11202020202020202020202020202020202020202020202020F7" offset="3" size="24" scroll="false" encoding="ascii" name="FILTER_FX_1" />
   <text sysex="F07D01202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020F7" offset="3" size="120" encoding="ascii" name="FILE_1" />
 
   <digit cc="0x20" cclsb="0x20" ccmsb="0x21" ccmsb2="0x22" base="128" name="TIME_2" channel="0" />
@@ -17,10 +26,59 @@
   <digit cc="0x26" cclsb="0x26" ccmsb="0x27" base="128" multiply="100" name="BPM_2" channel="0" />
   <led cc="0x28" name="POS_2" channel="0" />
   <bar cc="0x29" min="0" max="127" name="FADER_2" channel="0" />
+  <bar cc="0x2A" min="0" max="127" name="EQ_HIGH_2" channel="0" />
+  <bar cc="0x2B" min="0" max="127" name="EQ_MID_2" channel="0" />
+  <bar cc="0x2C" min="0" max="127" name="EQ_LOW_2" channel="0" />
+  <bar cc="0x2D" min="0" max="127" name="FILTER_2" channel="0" />
+  <bar cc="0x2E" min="0" max="127" name="FREQ_LOW_2" channel="0" />
+  <bar cc="0x2F" min="0" max="127" name="KICK_2" channel="0" />
   <led note="0x20" name="PLAY_2" channel="0" />
   <led note="0x21" name="AUDIBLE_2" channel="0" />
+  <led note="0x22" name="STEMS_READY_2" channel="0" />
+  <led cc="0x32" name="FILTER_ENABLED_2" channel="0" sendstatic="true" />
+  <text sysex="F07D12202020202020202020202020202020202020202020202020F7" offset="3" size="24" scroll="false" encoding="ascii" name="FILTER_FX_2" />
   <text sysex="F07D02202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020F7" offset="3" size="120" encoding="ascii" name="FILE_2" />
 
   <!-- crossfader: CC 0x30 -->
   <bar cc="0x30" min="0" max="127" name="CROSS" channel="0" />
+
+  <!-- Expanded, read-only frequency EQ and effective stem amounts. -->
+  <bar cc="0x50" min="0" max="127" name="FREQ_MID_1" channel="0" />
+  <bar cc="0x51" min="0" max="127" name="FREQ_HIGH_1" channel="0" />
+  <led cc="0x52" name="STEM_LEVELS_READY_1" channel="0" sendstatic="true" />
+
+  <bar cc="0x60" min="0" max="127" name="FREQ_MID_2" channel="0" />
+  <bar cc="0x61" min="0" max="127" name="FREQ_HIGH_2" channel="0" />
+  <led cc="0x62" name="STEM_LEVELS_READY_2" channel="0" sendstatic="true" />
+
+  <bar cc="0x70" min="0" max="127" name="HEARD_KICK_1" channel="0" />
+  <bar cc="0x71" min="0" max="127" name="HEARD_HIHAT_1" channel="0" />
+  <bar cc="0x72" min="0" max="127" name="HEARD_BASS_1" channel="0" />
+  <bar cc="0x73" min="0" max="127" name="HEARD_INSTRU_1" channel="0" />
+  <bar cc="0x74" min="0" max="127" name="HEARD_VOCAL_1" channel="0" />
+  <bar cc="0x75" min="0" max="127" name="HEARD_RHYTHM_1" channel="0" />
+  <bar cc="0x76" min="0" max="127" name="HEARD_KICK_2" channel="0" />
+  <bar cc="0x77" min="0" max="127" name="HEARD_HIHAT_2" channel="0" />
+  <bar cc="0x78" min="0" max="127" name="HEARD_BASS_2" channel="0" />
+  <bar cc="0x79" min="0" max="127" name="HEARD_INSTRU_2" channel="0" />
+  <bar cc="0x7A" min="0" max="127" name="HEARD_VOCAL_2" channel="0" />
+  <bar cc="0x7B" min="0" max="127" name="HEARD_RHYTHM_2" channel="0" />
+
+  <!-- pady: strona „Lighting Director” (Pads), nuty 0x40-0x4F; 9-16 to pady z SHIFT -->
+  <led note="0x40" name="PAD_1" channel="0" />
+  <led note="0x41" name="PAD_2" channel="0" />
+  <led note="0x42" name="PAD_3" channel="0" />
+  <led note="0x43" name="PAD_4" channel="0" />
+  <led note="0x44" name="PAD_5" channel="0" />
+  <led note="0x45" name="PAD_6" channel="0" />
+  <led note="0x46" name="PAD_7" channel="0" />
+  <led note="0x47" name="PAD_8" channel="0" />
+  <led note="0x48" name="PAD_9" channel="0" />
+  <led note="0x49" name="PAD_10" channel="0" />
+  <led note="0x4A" name="PAD_11" channel="0" />
+  <led note="0x4B" name="PAD_12" channel="0" />
+  <led note="0x4C" name="PAD_13" channel="0" />
+  <led note="0x4D" name="PAD_14" channel="0" />
+  <led note="0x4E" name="PAD_15" channel="0" />
+  <led note="0x4F" name="PAD_16" channel="0" />
 </device>

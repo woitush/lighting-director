@@ -1,45 +1,74 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { prepare, columns, paint, LOOKS } from "./waveform.js";
+import { prepare, columns, paint, WAVE, AXIS } from "./waveform.js";
 
-// 10 s at 150 a second: 0-4 s quiet voice, 4-10 s loud with a kick every half second.
 const N = 1500, RATE = 150;
-const track = () => {
-  const w = { rate: RATE, n: N, low: new Uint8Array(N), mid: new Uint8Array(N), high: new Uint8Array(N) };
-  for (let i = 0; i < N; i++) {
-    const loud = i >= 600, kick = loud && i % 75 < 15;
-    w.low[i] = kick ? 255 : loud ? 60 : 0; w.mid[i] = loud ? 120 : 90; w.high[i] = loud ? 100 : 20;
-  }
-  return prepare(w);
+const rows = make => Object.fromEntries(["low", "mid", "high"].map(key => [key, Uint8Array.from({ length: N }, (_, i) => make(key, i))]));
+// 10 s at 150 a second, as real music measures: 0-4 s a quiet voice, 4-10 s loud with a kick every half second.
+const music = (key, i) => {
+  const loud = i >= 600, kick = loud && i % 75 < 15;
+  return { low: kick ? 230 : loud ? 70 : 3, mid: loud ? 90 : 30, high: loud ? 55 : 5 }[key];
 };
+const track = (make = music, more = {}) => prepare({ rate: RATE, n: N, ...rows(() => 128), display: { ...rows(make), ...more } });
 const sum = a => a.reduce((x, y) => x + y, 0), avg = (a, i, j) => sum(a.slice(i, j)) / (j - i);
+const draw = (c, W, H) => { const px = new Uint8ClampedArray(W * H * 4); paint(px, c, W, H); return px; };
+const near = (px, W, x, y, hex) => [1, 3, 5].every((at, k) => Math.abs(px[(y * W + x) * 4 + k] - parseInt(hex.slice(at, at + 2), 16)) < 12) && px[(y * W + x) * 4 + 3] > 240;
 
-test("the whole track: the loud part stands far above the quiet one", () => {
+test("a break has almost nothing under the line, a drop has a lot", () => {
   const c = columns(track(), 0, 10, 100);
-  assert.ok(avg(c.h, 45, 95) > 3 * avg(c.h, 5, 35));
-  assert.ok(Math.max(...c.h) <= 1);
+  assert.ok(avg(c.low, 45, 95) > 8 * avg(c.low, 5, 35));
+  assert.ok(avg(c.mid, 45, 95) > 2 * avg(c.mid, 5, 35));
 });
-test("close up: a kick is higher than what is between the kicks, and it is mostly bass", () => {
-  const c = columns(track(), 5, 6, 1000);              // more pixels than values: a smooth line
-  assert.ok(c.h[60] > 2 * c.h[300] && c.low[60] > 0.6 && c.low[300] < 0.5);
-  assert.ok(c.h.every((v, x) => !x || Math.abs(v - c.h[x - 1]) < 0.2), "no steps");
+
+test("in a loud part all three bands can be seen, although the bass carries most of the energy", () => {
+  const c = columns(track(), 5, 9, 200);
+  for (const key of ["low", "mid", "high"]) assert.ok(avg(c[key], 0, 200) > 0.25, key);
 });
-test("the shares of the bands add up to one, and past the ends of the track there is nothing", () => {
-  const c = columns(track(), -2, 12, 140);
-  for (let x = 0; x < 140; x++) if (c.h[x]) assert.ok(Math.abs(c.low[x] + c.mid[x] + c.high[x] - 1) < 1e-5);
-  assert.equal(sum(c.h.slice(0, 19)), 0); assert.equal(sum(c.h.slice(121)), 0);
+
+test("a track without high notes shows none: the bands are not blown up to the same size", () => {
+  const c = columns(track((key, i) => key === "high" ? 2 : music(key, i)), 5, 9, 200), usual = columns(track(), 5, 9, 200);
+  assert.ok(avg(c.high, 0, 200) < 0.12 && avg(c.high, 0, 200) < 0.2 * avg(usual.high, 0, 200));
 });
-test("silence draws nothing and breaks nothing", () => {
-  const p = prepare({ rate: RATE, n: 10, low: new Uint8Array(10), mid: new Uint8Array(10), high: new Uint8Array(10) }), px = new Uint8ClampedArray(8 * 8 * 4);
-  for (const look of Object.keys(LOOKS)) paint(px, columns(p, 0, 1, 8), 8, 8, look);
-  assert.equal(sum(px), 0);
+
+test("bass lies under the line in blue, the middle over it, the high bands on top", () => {
+  const W = 40, H = 120, c = columns(track(() => 100), 1, 9, W), px = draw(c, W, H), axis = Math.round(H * AXIS);
+  assert.ok(near(px, W, 20, axis + 5, WAVE.low) && near(px, W, 20, axis - 5, WAVE.mid));
+  const top = Math.round(axis - 0.55 * c.mid[20] * (axis - 3) - 4);
+  assert.ok(near(px, W, 20, top, WAVE.high));
 });
-test("both looks keep inside the picture; bass is blue, and the layers lie on the bottom line", () => {
-  const W = 60, H = 40, c = columns(track(), 4, 10, W);
-  for (const look of Object.keys(LOOKS)) {
-    const px = new Uint8ClampedArray(W * H * 4); paint(px, c, W, H, look);
-    const x = c.low.indexOf(Math.max(...c.low)), at = y => [...px.slice((y * W + x) * 4, (y * W + x) * 4 + 4)];
-    const [r, , b, a] = at(look === "layers" ? H - 1 : H / 2);
-    assert.ok(a === 255 && b > 200 && r < 80, `${look}: ${at(H / 2)}`);
-  }
+
+test("close up every kick stands apart and there are no steps", () => {
+  const c = columns(track(), 5, 6, 1000);
+  assert.ok(c.near && c.low[60] > 2 * c.low[300]);
+  assert.ok(c.low.every((v, x) => !x || Math.abs(v - c.low[x - 1]) < 0.2));
+});
+
+test("over a whole track the beats do not flicker against the pixels, yet the loudest moment is kept", () => {
+  const long = 45000, beat = Uint8Array.from({ length: long }, (_, i) => i % 66 < 15 ? 230 : 40);
+  const p = prepare({ rate: RATE, n: long, display: { low: beat, mid: beat, high: beat } });
+  const c = columns(p, 0, 300, 1600), body = c.low.slice(10, -10);
+  assert.ok(Math.max(...body) - Math.min(...body) < 0.25);
+  assert.ok(avg(c.lowPeak, 10, 1590) > 1.5 * avg(c.low, 10, 1590));
+});
+
+test("a short hit is white and is still there when the view is far away", () => {
+  const transient = new Uint8Array(N); transient[750] = 230;
+  const W = 50, H = 100, c = columns(track(() => 60, { transient }), 0, 10, W), px = draw(c, W, H);
+  assert.ok(c.accent[25] > 0.85 && c.accent[24] === 0);
+  const white = x => { let n = 0; for (let y = 0; y < H; y++) { const i = (y * W + x) * 4; if (px[i] > 180 && px[i + 1] > 180 && px[i + 2] > 180 && px[i + 3] > 60) n++; } return n; };
+  assert.ok(white(25) > 0 && white(24) === 0);
+});
+
+test("the same place looks the same at another zoom, and past the ends there is nothing", () => {
+  const p = track(() => 100), a = columns(p, 0, 8, 80), b = columns(p, 4, 8, 80);
+  assert.ok(Math.abs(a.mid[60] - b.mid[40]) < 1e-6);
+  const c = columns(p, -2, 12, 140);
+  assert.equal(sum(c.low.slice(0, 19)) + sum(c.lowPeak.slice(121)), 0);
+});
+
+test("silence and an older saved picture without the common scale break nothing", () => {
+  const none = { rate: RATE, n: 10, low: new Uint8Array(10), mid: new Uint8Array(10), high: new Uint8Array(10) };
+  assert.equal(sum(draw(columns(prepare(none), 0, 1, 8), 8, 8)), 0);
+  const old = columns(prepare({ rate: RATE, n: N, ...rows(() => 200) }), 0, 10, 50);
+  assert.ok(old.low[20] > 0.3 && old.mid[20] > 0.3 && old.high[20] > 0.3 && old.low[20] <= 1);
 });

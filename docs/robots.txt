@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://woitush.github.io/lighting-director/sitemap.xml

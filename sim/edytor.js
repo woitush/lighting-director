@@ -1,13 +1,16 @@
 // Lighting Director, Edycja ("Montażownia"): the track's show on a timeline (sections, sound, AUTO, your recorded
 // lanes), the live 3D stage, and a context panel that follows what you do: recording, a selected block, or sections.
-// Recording is from the keyboard only, while VirtualDJ plays the track (the server quantises, punches and caps holds).
+// The keyboard and on-screen pads record while the track plays (the server quantises, punches and caps holds).
 import { createScene } from "./scene.js";
-import { filterTracks, sortTracks, fmtDate, fmtLen, norm } from "./library.js";
+import { filterTracks, sortTracks, together, bestFirst, fmtDate, fmtEdited, fmtLen, norm } from "./library.js";
 import { fullView, barToFrac, fracToBar, zoomAt, pan, snap, timeTicks, moveBoundary, splitAt, mergeNext, setKind, toPost,
          dragItem, edgeAt, coveredParts, stackOrder, levelAt, drawnSpan, fmtTime, parseTime, nudge, groupShift, snapDelta, faderParts, faderAt,
-         barNear, fmtShort, secToBar as gridSecToBar, dragStyleBlock, styleGaps, centred, barThumb, thumbPan, fineGrid, spare, cutBar, sideBySide } from "./timeline.js";
-import { prepare, columns, paint, LOOKS } from "./waveform.js";
+         barNear, fmtShort, secToBar as gridSecToBar, dragStyleBlock, styleGaps, centred, barThumb, thumbPan, fineGrid, spare, cutBar, sideBySide,
+         removeAt, startAt, curveAt, curveMove, curveAdd, curveDrop } from "./timeline.js";
+import { prepare, columns, paint, WAVE } from "./waveform.js";
 import { inTurn, newestOnly, holding, outbox, barOf } from "./commands.js";
+import { playlistReview } from "./playlist-review.js";
+import { localPreview } from "./local-preview.js";
 
 const $ = id => document.getElementById(id);
 const KIND = { intro: "Intro", groove: "Groove", break: "Przerwa", build: "Build", drop: "Drop", outro: "Outro" };
@@ -16,16 +19,19 @@ const GROUP_TITLE = { heads: "Głowy", colors: "Kolory głów", par_colors: "Kol
 const HOME_PL = { spots: "Spoty Hue", hexa: "Hexa", glide: "Glide", strips: "Listwy", back: "Za monitorem" };
 const noKeys = group => group === "fade" || group === "home";      // lanes drawn with the mouse, not recorded
 const LAMPS_PL = { heads: "Głowy", pars: "PAR-y", cob: "COB" };
+const FADE_PL = { ...LAMPS_PL, home: "Dom" };                      // what a "Jasność" block dims
+const BARS_PL = { 8: "8", 4: "4", 2: "2", 1: "1", 0.5: "1/2", 0.25: "1/4", 0.125: "1/8", 0.0625: "1/16" };
 // Rows as on the keyboard: digits for the pars' colours, then heads, the heads' colours, and one row of what you hold:
 // accents, lasers, UV and smoke. Four rows, so that all the keys are seen without scrolling.
-const KB_ROWS = [{ group: "par_colors", keys: "12345678", offset: 0 }, { group: "heads", keys: "qwertyui", offset: 0.3 },
+const KB_ROWS = [{ group: "par_colors", keys: "12345678", offset: 0, beside: [{ group: "accents", keys: "09" }] },
+                 { group: "heads", keys: "qwertyui", offset: 0.3, beside: [{ group: "accents", keys: "op" }] },
                  { group: "colors", keys: "asdfghjk", offset: 0.5 }, { group: "accents", keys: "zxcv", offset: 0.5, beside: [{ group: "lasers", keys: "bn" }, { group: "fx", keys: "lm" }] }];
-const QUANT = [[0, "bez"], [1, "1/4"], [0.5, "1/8"], [0.25, "1/16"]];
+const QUANT = [[0, "Dokładnie"], [1, "1/4"], [0.5, "1/8"], [0.25, "1/16"], [0.125, "1/32"]];
 // What blocks land on when you drag, draw or cut them (parts of a bar), and the lengths one click gives a block.
 const GRIDS = [[1, "takt"], [0.25, "1/4 (bit)"], [1 / 8, "1/8"], [1 / 16, "1/16"], [1 / 32, "1/32"], [1 / 64, "1/64"], [0, "bez siatki"]];
 const LENGTHS = [[1 / 64, "1/64"], [1 / 32, "1/32"], [1 / 16, "1/16"], [1 / 8, "1/8"], [1 / 4, "1/4"], [1 / 2, "1/2"], [1, "1"]];
 const OFF = { strobe: "strobe", laser: "lasers", fog: "fog" };          // effect -> its switch in the settings file
-const HOLD_NAMES = { strobe: "strobo", fog: "dym", flash: "błysk", blackout: "blackout" };
+const HOLD_NAMES = { strobe: "strobo", fog: "dym", flash: "błysk", blackout: "blackout", uv: "UV" };
 
 let nudging = null, nudgeSaving = null;           // a block moved with the arrows, not saved yet (see flushNudge)
 let st = null, path = null, selected = null, armed = new Set(), held = new Set();
@@ -34,7 +40,7 @@ let picked = new Set();
 const chosen = () => selected === null ? [] : picked.size > 1 && picked.has(selected) ? [...picked] : [selected];
 const mineOnly = ids => ids.filter(id => st.items.some(i => i.id === id && i.layer !== "auto"));
 let stylePick = null;                             // the style block picked on the timeline, by the bar it starts at
-function pick(ids) { stylePick = null; selected = ids.length ? ids[0] : null; picked = new Set(ids.length > 1 ? ids : []); }
+function pick(ids) { stylePick = null; if (ids.length) dropPreview(); selected = ids.length ? ids[0] : null; picked = new Set(ids.length > 1 ? ids : []); }
 function markPicked() {
   const on = new Set(chosen());
   for (const el of document.querySelectorAll(".tl-item[data-id]")) el.classList.toggle("sel", on.has(+el.dataset.id));
@@ -43,9 +49,10 @@ let dragging = false;  // a drag on the timeline is under way: nothing re-render
 let view = null;      // the part of the track the timeline shows, in bars ({from, to}); the whole track until you zoom
 let source = "vdj";   // who drives the lights while you edit: "desk" = Edycja plays the track itself, "vdj" = VirtualDJ
 let simulated = false, stillAt = null, stillShown = "";   // set only by window.__edytor.simulate (screenshots and checks without VirtualDJ)
-let recOpen = false, secDraft = null, secPick = null, panelKind = "", savedAt = 0;
+let playlistPreview = false, demo = null, editorBoot = true;
+let secPick = null, panelKind = "", savedAt = 0;
 let live = { bar: 0, t: 0, playing: false, status: null, online: true, desk: null, onAir: false };
-const rec = { mode: "overdub", quant: 1, punch: false, from: 1, to: 9, latency: 0 };
+const rec = { mode: "overdub", quant: 0, punch: false, from: 1, to: 9, latency: 0 };
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const takty = n => n === 1 ? "takt" : (n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14)) ? "takty" : "taktów";
@@ -89,19 +96,23 @@ function stillBar() {
   if (rec.punch) return Math.min(rec.from + 1.5, Math.max(rec.from, rec.to - 0.25));
   return into(st.sections.find(s => s.kind === "drop") || st.sections[0]);
 }
+const visibleBar = () => hereNow() ? live.bar : stillBar();
+window.LDInspectorContext = () => ({
+  path: st?.path, bar: st ? visibleBar() : null, time: at1, fixtureAt: (x, y) => scene?.fixtureAt(x, y)
+});
 async function showStill() {
-  if (!scene || !stillMode()) return;
+  if (!scene || !stillMode() || director?.comparison || playlistPreview || demo) return;
   const bar = Math.min(st.bars + 0.99, Math.max(1, stillBar()));
-  const mine = st.items.filter(i => i.layer !== "auto").map(i => [i.start, i.end, i.label, i.solo, i.gain, i.from, i.to, i.groups, i.look, i.colors, i.level]);
+  const mine = st.items.filter(i => i.layer !== "auto").map(i => [i.start, i.end, i.label, i.solo, i.gain, i.from, i.to, i.groups, i.look, i.colors, i.level, i.tempo, i.curve, i.blink, i.laser, i.on, i.color, i.move, i.swatch]);
   const key = `${st.path}|${bar}|${st.items.length}|${JSON.stringify(mine)}|${st.style}|${JSON.stringify(st.style_blocks)}|${st.auto_mute}|${st.home_own}|${st.sense}|${st.contrast}|${st.lanes.map(l => +!!l.mute + "" + +!!l.solo).join("")}`;
   if (key === stillShown) return;
   stillShown = key;
   const r = await fetch(`/editor/frame?path=${encodeURIComponent(st.path)}&bar=${bar}`).then(x => x.ok ? x.json() : null).catch(() => null);
   if (key !== stillShown) return;                  // another place was asked for meanwhile: this picture is late
   if (!r) { stillShown = ""; return; }             // no picture: asked again the next time
-  if (!stillMode()) return;
+  if (!stillMode() || director?.comparison || playlistPreview || demo) return;
   const bin = atob(r.dmx), dmx = new Uint8Array(512); for (let i = 0; i < 512; i++) dmx[i] = bin.charCodeAt(i);
-  scene.apply(dmx, true); scene.home(r.home);
+  scene.apply(dmx, true); scene.home(r.home); scene.setLaserDark?.(r.laser_only === true);
 }
 
 // "Czułość": how much the automation plays the hits it hears. The lights follow while you drag; it is saved (one step
@@ -135,14 +146,18 @@ function flash(text, bad = true) {
   $("msg").textContent = text; $("msg").hidden = !text; $("msg").classList.toggle("bad", bad);
   clearTimeout(flash.t); if (text) flash.t = setTimeout(() => flash(""), 4500);
 }
-function markSaved() { savedAt = Date.now(); $("saved").textContent = tapes.size() ? "Niezapisane" : "Zapisano"; }
+function markSaved() {
+  savedAt = Date.now();
+  lib.at = 0;
+  $("saved").textContent = tapes.size() ? "Niezapisane" : "Zapisano";
+}
 // One command to the program: {data} when it is done, {error} when it is not (refused: it said no, so asking again
 // changes nothing). It is for the track on the screen at this moment, whatever opens before it is sent.
 async function ask(url, body = {}, own = false) {
   const at = st?.path ?? path, sent = JSON.stringify(at ? { path: at, ...body } : body);
   if (!own) { await flushNudge(); await changes.idle(); }    // what you moved or set before goes first
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: sent }).catch(() => null);
-  if (!r) return { error: "Brak połączenia z programem." };
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: sent, signal: AbortSignal.timeout(15000) }).catch(() => null);    // one without an answer never holds up the ones after it
+  if (!r) return { error: "Program nie odpowiada. Sprawdź, czy działa, i spróbuj jeszcze raz." };
   if (r.status === 403) return { error: "Najpierw zaloguj się kodem w panelu operatora." };
   const data = await r.json().catch(() => ({}));
   if (!r.ok || data.ok === false) return { error: data.error || "Nie przyjęto.", refused: r.status < 500 };
@@ -160,6 +175,11 @@ async function post(url, body = {}, own = false) {
 }
 // Settings of one block (its brightness, its lamps): two quick clicks arrive in order, both for this block of this track.
 const changes = inTurn();
+$("staged-dynamics").onchange = async e => {
+  if (!st) return;
+  await endRecording();
+  await change("/editor/dynamics", { on: e.target.checked });
+};
 let changesWaiting = 0;
 async function change(url, body) {
   const at = st.path, first = flushNudge();
@@ -171,25 +191,61 @@ const loads = newestOnly();
 async function load() {
   if (dragging) { clearTimeout(load.later); load.later = setTimeout(load, 400); return; }   // after the drag
   const asked = path, fresh = loads();
-  const r = await fetch("/editor/state" + (path ? "?path=" + encodeURIComponent(path) : "")).catch(() => null);
+  const changing = !st || (asked && norm(asked) !== norm(st.path));
+  if (changing) setEditorLoading(asked ? "Wczytuję pokaz…" : "Sprawdzam VirtualDJ…");
+  const r = await fetch("/editor/state" + (path ? "?path=" + encodeURIComponent(path) : ""), { signal: AbortSignal.timeout(15000) }).catch(() => null);
+  const data = await r?.json().catch(() => ({}));
+  if (asked !== path || !fresh()) return;
+  if (editorBoot) {
+    editorBoot = false;
+    $("editor-reveal").remove();
+    delete $("editorload").dataset.boot;
+  }
+  if (changing) setEditorLoading("");
   if (!r) { live.online = false; renderHeader(); return flash("Brak połączenia z programem."); }
-  const data = await r.json().catch(() => ({}));
-  if (asked !== path || !fresh()) return;            // about another track, or older than what is shown
   if (!r.ok) { st = null; syncPlayer(); renderEmpty(data.error || "Nie ma utworu."); return; }
   if (st && st.path !== data.path) {           // another track: REC is not carried over to it
-    selected = null; stylePick = null; secDraft = null; secPick = null; recOpen = false; armed.clear(); recHeld.clear(); recorded = false;
+    selected = null; stylePick = null; secPick = null; armed.clear(); recHeld.clear(); recorded = false;
+    rec.punch = rec.section = false; rec.from = 1; rec.to = 9;       // the fragment was of the track before: past the end of this one no key would record
   }
   if (!st || st.path !== data.path || !view) view = fullView(data.bars);
   st = data; path = path || st.path;
+  if (demo) stopDemo();
   if (simulated) st.playing_here = true;
   syncPlayer();
   render();
 }
 
+const ANALYSIS_LABELS = {
+  queued: "Analiza dźwięku w kolejce…", rhythm: "Odczytuję rytm…", energy: "Odczytuję dynamikę utworu…",
+  waveform: "Tworzę przebieg dźwięku…",
+};
+function displayProgress(box, text, analysis = null, active = true) {
+  const label = box.querySelector("[role=status]"), bar = box.querySelector("progress");
+  const { completed, total } = analysis || {};
+  const counted = Number.isFinite(completed) && Number.isFinite(total) && total > 0;
+  const current = counted ? Math.min(total, Math.max(0, completed)) : 0;
+  const message = counted ? `${text.replace(/…$/, "")} · ${Math.floor(current / total * 100)}%` : text;
+  if (label.textContent !== message) label.textContent = message;
+  if (counted) {
+    bar.max = total;
+    if (!bar.hasAttribute("value") || bar.value !== current) bar.value = current;
+  } else {
+    bar.removeAttribute("value");
+  }
+  bar.hidden = !active;
+  box.hidden = !text;
+}
+function setEditorLoading(text) {
+  displayProgress($("editorload"), text);
+}
+
 // ---------------------------------------------------------------- whole page
 function render() {
   document.body.classList.remove("empty");
+  const top = $("insp").scrollTop, was = renderPanel.place;      // while the timeline is redrawn the panel stretches and forgets where it was
   renderHeader(); renderStrip(); renderTimeline(); renderPanel(); renderLive(); showStill();
+  if (renderPanel.place === was) $("insp").scrollTop = top;
 }
 function renderEmpty(error) {
   $("tname").textContent = "Brak utworu"; $("tbpm").textContent = ""; $("tbars").textContent = "";
@@ -199,10 +255,12 @@ function renderEmpty(error) {
   renderHeader();
   panelKind = "empty";
   $("insp").innerHTML = `<h2>Wybierz utwór</h2>
-    <p class="lead">VirtualDJ nic nie gra, a tutaj nie wybrano utworu. Wybierz go z bazy albo zagraj w VirtualDJ.</p>
-    <div class="secacts"><button class="btn btn-main" id="pickopen">Wybierz utwór</button><button class="btn" id="pickvdj">Utwór z VirtualDJ</button></div>`;
+    <p class="lead">Otwórz utwór z biblioteki lub zacznij od krótkiego pokazu w scenie 3D.</p>
+    <div class="secacts"><button class="btn btn-main" id="pickopen">Wybierz utwór</button><button class="btn" id="pickvdj">Utwór z VirtualDJ</button>
+      <button class="btn" id="showdemo" type="button" ${scene ? "" : "disabled"}>${demo ? "Zakończ demo" : "Zobacz demo 3D"}</button></div>`;
   $("pickopen").onclick = openLibrary;
   $("pickvdj").onclick = () => { path = null; source = "vdj"; load(); };
+  $("showdemo").onclick = () => demo ? stopDemo() : startDemo();
   if (error && !/nic nie gra/.test(error)) flash(error);
 }
 function renderHeader() {
@@ -242,6 +300,7 @@ function renderStrip() {
   $("style").innerHTML = st.styles.map(s => `<button data-style="${esc(s)}" aria-pressed="${s === st.style}" style="--sty:${styleColor(s)}"
     title="Kliknij: cały utwór w stylu „${esc(s)}”. Przeciągnij na oś: tylko fragment."><i class="stydot" aria-hidden="true"></i>${esc(s)}</button>`).join("");
   $("presets").setAttribute("aria-pressed", !!preset);
+  $("staged-dynamics").checked = !!st.staged_dynamics;
   if (document.activeElement !== $("sense") || !senseHeld) senseShow(Math.round(st.sense * 100));
   if (!contrastHeld) contrastShow(Math.round(st.contrast * 100));
   $("sense").disabled = !st.heard;
@@ -285,12 +344,23 @@ function barAtPointer(e, body, step = 0.25) {
   const box = body.getBoundingClientRect(), bar = fracToBar(view, (e.clientX - box.left) / box.width);
   return Math.max(1, Math.min(st.bars + 1, e.shiftKey ? bar : snap(bar, step)));
 }
-// Grid lines and bar marks: every bar when close, then every 4, 8 or 16.
-const gridStep = () => { const span = view.to - view.from; return span <= 16 ? 1 : span <= 64 ? 4 : span <= 128 ? 8 : 16; };
 
 // The blocks of one lane, drawn in the order the lights apply them (a later start on top), and over every stretch a
 // later block hides of an earlier one a hatched strip: that stretch does not light. Click the strip to take the
 // hidden block.
+/** Blocks of one lane at the same time: each on a row of its own, so none hides another. */
+function ownRows(lane, body, items) {
+  const places = sideBySide(items.map(i => ({ ...i, groups: [i.id] }))), most = Math.max(1, ...[...places.values()].map(p => p.rows));
+  if (most > 1) lane.style.height = `calc(1.1rem + 1.4rem * ${Math.min(4, most)})`;
+  for (const [id, { row: n, rows }] of places) {
+    if (rows < 2) continue;
+    for (const el of body.querySelectorAll(`.tl-item[data-id="${id}"]`)) placeRow(el, n, rows);
+    for (const el of body.querySelectorAll(`.tl-hidden[data-id="${id}"]`)) el.style.bottom = `calc(.2rem + (100% - .4rem) * ${(rows - n - 1) / rows} + 1px)`;
+  }
+}
+function placeRow(el, n, rows) {
+  el.style.top = `calc(.2rem + (100% - .4rem) * ${n / rows})`; el.style.bottom = `calc(.2rem + (100% - .4rem) * ${(rows - n - 1) / rows} + 1px)`;
+}
 function laneItems(body, items, lc, coverable = () => true) {
   const pxPerBar = axisW / (view.to - view.from), els = new Map();
   stackOrder(items).forEach((it, k, all) => {
@@ -304,7 +374,7 @@ function laneItems(body, items, lc, coverable = () => true) {
   for (const c of coveredParts(items.filter(coverable))) {
     if (c.to < view.from || c.from > view.to) continue;
     const it = byId.get(c.id), band = document.createElement("div");
-    band.className = "tl-hidden"; band.style.left = pct(c.from); band.style.width = wid(c.from, c.to);
+    band.className = "tl-hidden"; band.dataset.id = c.id; band.style.left = pct(c.from); band.style.width = wid(c.from, c.to);
     if (lc) band.style.setProperty("--lc", `var(--${lc})`);
     band.title = `Pod spodem: ${it.label}, ${at1(c.from)}–${at1(c.to)}. Tu nie świeci: przykrywa go `
       + "blok zaczęty później na tych samych lampach albo blackout. Kliknij pasek, żeby wziąć ukryty blok.";
@@ -347,11 +417,24 @@ function itemEl(it, lc, pxPerBar) {
   if (!short) el.style.width = wid(it.start, it.end);
   if (lc) el.style.setProperty("--lc", `var(--${lc})`);
   el.title = `${it.label}, ${at1(it.start)}–${at1(it.end)}`;
+  if (it.director_scope) {
+    el.innerHTML = short ? "" : `<span>${esc(it.label)}</span>`;
+    el.classList.add("director-scoped");
+    el.title += " · korekta odcinka";
+    return el;
+  }
   if (!short) {
-    const sw = it.effect === "palette" && swatchOf(it.label);
+    const sw = it.effect === "palette" && (swatchOf(it.label) || it.swatch);
     el.innerHTML = (sw ? `<i class="sw">${sw.map(c => `<s style="background:${esc(c)}"></s>`).join("")}</i>` : "") + (sw && px < 84 ? "" : `<span>${esc(it.label)}</span>`);    // no room for the name: the colours alone, not a cut letter
   }
   if (it.effect === "fade" && !short) fadeEl(el, it, px);
+  else if (it.curve && !short) el.insertAdjacentHTML("beforeend", `<svg class="cv" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline vector-effect="non-scaling-stroke" points="${curvePoly(it.curve)}"/></svg>`);
+  el.oncontextmenu = e => {                          // the right button: this block's strength curve
+    e.preventDefault();
+    if (tool === "cut") return;
+    pick([it.id]); stillAt = null; render(); renderPanel(true);
+    $("curvecard")?.scrollIntoView({ block: "center" });
+  };
   el.onmousedown = e => startDrag(e, it, el);
   el.onmousemove = e => { if (tool === "cut" || e.altKey) razorLine(e, it, el); else { $("tlcut")?.remove(); itemCursor(e, el); } };
   el.onmouseleave = () => $("tlcut")?.remove();
@@ -362,14 +445,19 @@ function itemEl(it, lc, pxPerBar) {
 function fadeEl(el, it, px) {
   el.classList.add("fade");
   el.insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon/><line vector-effect="non-scaling-stroke"/></svg>`);
-  if (px >= 60) for (const which of ["from", "to"]) {
+  if (px >= 60 && !it.curve) for (const which of ["from", "to"]) {
     const h = document.createElement("i"); h.className = `fd fd-${which}`;
     h.title = `${which === "from" ? "Początek" : "Koniec"}: przeciągnij w górę albo w dół (Shift: co 1%)`;
     h.onmousedown = e => { if (tool !== "cut" && !e.altKey) dragLevel(e, it, el, which); };
     el.append(h);
   }
   drawFade(el, it.from, it.to);
+  if (it.curve) {
+    el.querySelector("polygon").setAttribute("points", `0,100 ${curvePoly(it.curve)} 100,100`);
+    el.querySelector("line").remove(); el.querySelector("span").textContent = "krzywa";
+  }
 }
+const curvePoly = points => points.map(([x, y]) => `${x * 100},${100 - y * 100}`).join(" ");
 function drawFade(el, from, to) {
   const a = 100 - from * 100, b = 100 - to * 100, l = el.querySelector("line");
   el.querySelector("polygon").setAttribute("points", `0,100 0,${a} 100,${b} 100,100`);
@@ -381,20 +469,45 @@ function drawFade(el, from, to) {
 
 // ---------------------------------------------------------------- the sound picture
 // Detailed: 150 values a second in three bands, read once per track (/editor/wave). Until it is there, the
-// coarse loudness of the analysis. One picture: its height is the loudness, its shades what plays (waveform.js).
+// coarse loudness of the analysis. One picture: bass under the line, the rest above it (waveform.js).
 const waves = new Map();                          // path -> prepare(...) | "pending" | null
-let waveLook = LOOKS[localStorage.getItem("edytor.wave")] ? localStorage.getItem("edytor.wave") : "shade";
+const waveCanvas = document.createElement("canvas");
+waveCanvas.className = "wave-image";
+waveCanvas.setAttribute("aria-hidden", "true");
+let lastWaveFrame;
 function waveFor(p) {
   if (!p || waves.has(p)) return waves.get(p);
   waves.set(p, "pending");
   fetch("/editor/wave?path=" + encodeURIComponent(p)).then(r => r.ok ? r.json() : null).then(d => {
     const w = d && d.wave;
-    if (!w) return waves.set(p, null);
     const bytes = b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0));
-    waves.set(p, prepare({ rate: w.rate, n: w.n, low: bytes(w.low), mid: bytes(w.mid), high: bytes(w.high) }));
-    if (st && st.path === p && !dragging) drawWaves();
-  }).catch(() => waves.set(p, null));
+    const display = w?.display;
+    waves.set(p, w ? prepare({ rate: w.rate, n: w.n, peak: w.peak ? bytes(w.peak) : undefined,
+      low: bytes(w.low), mid: bytes(w.mid), high: bytes(w.high),
+      display: display && { low: bytes(display.low), mid: bytes(display.mid), high: bytes(display.high),
+        transient: display.transient ? bytes(display.transient) : undefined } }) : null);
+  }).catch(() => waves.set(p, null)).finally(() => {
+    waveStatuses.delete(p);
+    if (st?.path === p && !dragging) { updateWaveRow(); drawWaves(); }
+  });
   return "pending";
+}
+const waveStatuses = new Map();
+async function pollWaveStatus(path) {
+  const status = { analysis: null };
+  waveStatuses.set(path, status);
+  while (st?.path === path && waves.get(path) === "pending") {
+    await new Promise(resolve => setTimeout(resolve, 750));
+    if (st?.path !== path || waves.get(path) !== "pending") break;
+    const url = "/editor/wave/status?path=" + encodeURIComponent(path);
+    const response = await fetch(url, { signal: AbortSignal.timeout(6000) }).catch(() => null);
+    if (!response?.ok) break;
+    const data = await response.json().catch(() => null);
+    status.analysis = data?.analysis || data;
+    if (st?.path === path && waves.get(path) === "pending") updateWaveRow();
+    if (["ready", "unavailable"].includes(status.analysis?.phase)) break;
+  }
+  if (st?.path !== path && waveStatuses.get(path) === status) waveStatuses.delete(path);
 }
 function drawWaves() {
   const all = [...document.querySelectorAll(".tl-wave canvas, canvas.tl-ghost")], close = axisW / (view.to - view.from) >= GHOST_PX;
@@ -410,25 +523,37 @@ function canvasOf(c, W, H) {
   const g = c.getContext("2d"); g.scale(dpr, dpr);
   return { g, W, H, dpr };
 }
-// Beats (thin) and bars (stronger) once there is room for them: where the kicks should sit.
-function beatLines(g, W, H, alpha = 1) {
-  const pxBar = W / (view.to - view.from);
-  if (pxBar < 24) return;
-  const beat = pxBar >= 40;
-  for (let b = Math.ceil(view.from * 4) / 4; b <= view.to; b += 0.25) {
-    const isBar = Math.abs(b - Math.round(b)) < 1e-6;
-    if (!isBar && !beat) continue;
-    const x = Math.round(barToFrac(view, b) * W);
-    g.fillStyle = `rgba(255,255,255,${(isBar ? 0.2 : 0.09) * alpha})`; g.fillRect(x, 0, 1, H);
-    if (alpha === 1) { g.fillStyle = `rgba(0,0,0,${isBar ? 0.5 : 0.25})`; g.fillRect(x + 1, 0, 1, H); }   // seen on the bright sound too
+// Subdivisions are optional editing guides. Phrases, bars and beats describe the music itself.
+function musicalMarks(w) {
+  const pxBar = w / (view.to - view.from), last = Math.min(view.to, st.bars + 1);
+  const every = pxBar >= 44 ? .25 : pxBar >= 15 ? 1 : pxBar >= 4 ? 4 : 16;
+  const marks = [];
+  let first = 1 + Math.ceil((Math.max(1, view.from) - 1) / every - 1e-8) * every;
+  if (first < view.from) first += every;
+  for (let bar = first; bar <= last; bar += every) {
+    marks.push([bar, (bar - 1) % 4 === 0 ? "phrase" : Number.isInteger(bar) ? "bar" : "beat"]);
+  }
+  return marks;
+}
+function beatLines(g, W, H) {
+  for (const [bar, kind] of musicalMarks(W)) {
+    const x = Math.round(barToFrac(view, bar) * W);
+    g.fillStyle = kind === "phrase" ? "#0b0d1090" : kind === "bar" ? "#0b0d1058" : "#0b0d1030";
+    g.fillRect(x, 0, 1, H);
   }
 }
 function drawWave(c, W, H, e) {
+  if (!W || !H) return;
+  const w = waveFor(st.path), from = barToSec(view.from), to = barToSec(view.to);
+  const frame = [w, W, H, window.devicePixelRatio || 1, from, to, view.from, view.to, st.bars];
+  const detailed = w && w !== "pending";
+  if (detailed && lastWaveFrame?.every((value, i) => value === frame[i])) return;
   const k = canvasOf(c, W, H); if (!k) return;
-  const { g } = k, w = waveFor(st.path);
-  if (w && w !== "pending") {
+  const { g } = k;
+  lastWaveFrame = detailed ? frame : null;
+  if (detailed) {
     const image = g.createImageData(c.width, c.height);
-    paint(image.data, columns(w, barToSec(view.from), barToSec(view.to), c.width), c.width, c.height, waveLook);
+    paint(image.data, columns(w, from, to, c.width), c.width, c.height);
     g.putImageData(image, 0, 0);
     return beatLines(g, W, H);
   }
@@ -437,6 +562,7 @@ function drawWave(c, W, H, e) {
   const bx = i => barToFrac(view, 1 + i * e.step) * W, bw = Math.max(1, (e.step / (view.to - view.from)) * W);
   g.fillStyle = "#3f5f8f";
   for (let i = 0; i < n; i++) { const h = Math.min(1, e.rms[i]) * (mid - 1); g.fillRect(bx(i), mid - h, Math.max(1, bw - 1), 2 * h); }
+  beatLines(g, W, H);
 }
 // Close up: the kicks, faint behind the blocks of every lane, so you see what a block lands on. From afar they would
 // only be noise under the blocks. Drawn once for all the lanes.
@@ -450,10 +576,77 @@ function drawGhost(c, W, H) {
     const s = drawGhost.shape = document.createElement("canvas"); s.width = W; s.height = 100; drawGhost.key = key;
     const cols = columns(w, barToSec(view.from), barToSec(view.to), W), q = s.getContext("2d");
     q.fillStyle = "rgba(61,139,255,.2)"; q.beginPath(); q.moveTo(0, 100);
-    for (let x = 0; x < W; x++) q.lineTo(x + 0.5, 100 - 100 * cols.low[x] * cols.h[x]);
+    for (let x = 0; x < W; x++) q.lineTo(x + 0.5, 100 - 100 * cols.lowPeak[x]);
     q.lineTo(W, 100); q.fill();
   }
   g.drawImage(drawGhost.shape, 0, 0, W, H);
+}
+
+const WAVE_CUE = { hit: 1, strobe: 2, laser: 3, blackout: 4 };
+function updateWaveRow() {
+  const row = $("wave-row");
+  if (!row || !st) return;
+  const raw = waves.get(st.path), detailed = raw && raw !== "pending";
+  row.classList.add("hybrid");                     // the narrow strip of cues above the sound
+  const swatch = (name, c, cls = "") => `<span><i class="${cls}" style="--c:${c}" aria-hidden="true"></i>${name}</span>`;
+  row.querySelector(".wkey").innerHTML = detailed
+    ? swatch("bas", WAVE.low) + swatch("środek", WAVE.mid) + swatch("góra", WAVE.high) + swatch("uderzenia", WAVE.accent)
+    : st.energy ? "Głośność" : "";
+  drawWaveRail(row.querySelector(".wave-rail"));
+  row.querySelector(".wkey").title = detailed
+    ? "Pod linią bas i stopa (do 250 Hz). Nad linią środek: wokal i synthy, a na nim góra: hi-haty i werble (od 2,5 kHz). Białe czubki to uderzenia. Na pasku u góry: różowe romby to Twoje i automatyczne akcenty, fioletowe kreski to wyciszenia w muzyce."
+    : st.energy ? "Przybliżony poziom dźwięku, bez rozbicia na pasma." : "";
+  row.querySelector(".wave-image").hidden = !detailed && !st.energy;
+  const wait = row.querySelector(".wait");
+  if (raw === "pending" && !waveStatuses.has(st.path)) pollWaveStatus(st.path);
+  const wave = waveStatuses.get(st.path)?.analysis;
+  const analysis = wave?.phase === "waveform" || !ANALYSIS_LABELS[st.analysis?.phase] ? wave || st.analysis : st.analysis;
+  const label = ANALYSIS_LABELS[analysis?.phase];
+  const pending = Boolean(label || (!detailed && (raw === "pending" || st.energy_pending)));
+  const noWave = !detailed && !st.energy;
+  const message = pending ? label || "Wczytuję przebieg dźwięku…"
+    : noWave ? "Przebieg dźwięku jest niedostępny." : "";
+  wait.classList.toggle("over-wave", Boolean(detailed || st.energy));
+  displayProgress(wait, message, label ? analysis : null, pending);
+}
+
+function drawWaveRail(rail) {
+  const px = axisW / (view.to - view.from), visible = bar => bar >= view.from && bar <= view.to;
+  const cues = [];
+  for (const s of st.sections) if (s.kind === "drop" && visible(s.start_bar)) {
+    cues.push({ bar: s.start_bar, score: 5, label: "Drop" });
+  }
+  for (const item of st.items) if (Object.hasOwn(WAVE_CUE, item.effect) && visible(item.start)) {
+    const automatic = item.layer === "auto";
+    const lane = laneOf(item.lane);
+    if (automatic && (st.auto_mute || (item.effect === "hit" && px < 44)) || lane && silenced(lane)) continue;
+    cues.push({ bar: item.start, score: WAVE_CUE[item.effect] + (automatic ? 0 : 1), label: item.label });
+  }
+  cues.sort((a, b) => a.bar - b.bar || b.score - a.score);
+  const sparse = [];
+  for (const candidate of cues) {
+    const prev = sparse.at(-1);
+    if (!prev || (candidate.bar - prev.bar) * px >= 12) sparse.push(candidate);
+    else if (candidate.score > prev.score) sparse[sparse.length - 1] = candidate;
+  }
+  rail.replaceChildren();
+  for (const [a, b] of st.wave_stops || []) {
+    if (b <= view.from || a >= view.to) continue;
+    const start = Math.max(a, view.from), end = Math.min(b, view.to);
+    const dip = document.createElement("i");
+    dip.className = "wave-dip";
+    dip.title = `Wyciszenie audio · ${at1(a)}–${at1(b)}`;
+    dip.style.left = pct(start);
+    dip.style.width = wid(start, end);
+    rail.append(dip);
+  }
+  for (const cue of sparse) {
+    const mark = document.createElement("i");
+    mark.className = "wave-mark";
+    mark.title = `${cue.label} · ${at1(cue.bar)}`;
+    mark.style.left = pct(cue.bar);
+    rail.append(mark);
+  }
 }
 
 function renderTimeline() {
@@ -472,12 +665,11 @@ function renderTimeline() {
       <button id="tlredo" aria-label="Ponów" title="Ponów (Ctrl+Y)" ${st.can_redo ? "" : "disabled"}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 5 4 4-4 4M20 9H10a5 5 0 0 0 0 10h3"/></svg></button></span>`);
   ruler.h.querySelector("#tlundo").onclick = undo;
   ruler.h.querySelector("#tlredo").onclick = redo;
-  const step = gridStep();
-  for (let bar = snap(Math.max(1, view.from), step); bar <= view.to; bar += step) {
-    if (bar < view.from) continue;
-    const m = document.createElement("i"); m.className = "tl-barmark"; m.style.left = pct(bar); ruler.b.append(m);
-  }
   const W = axisW = ruler.b.clientWidth || 1000;
+  const marks = musicalMarks(W);
+  for (const [bar, kind] of marks) {
+    const m = document.createElement("i"); m.className = `tl-barmark ${kind}`; m.style.left = pct(bar); ruler.b.append(m);
+  }
   for (const k of timeTicks(view, st, W)) {
     if (barToFrac(view, k.bar) * W > W - 44) continue;             // it would be cut off at the end
     const t = document.createElement("div"); t.className = "tl-tick"; t.style.left = pct(k.bar);
@@ -506,13 +698,12 @@ function renderTimeline() {
     edge.oncontextmenu = e => { e.preventDefault(); openSecMenu(e, i, barAtPointer(e, secs.b, 1)); };
     secs.b.append(edge);
   });
-  const look = LOOKS[waveLook];
   const wave = row("tl-wave",
-    `<span>Dźwięk</span><small class="wkey"><i style="--c:${look.low}"></i>bas <i style="--c:${look.mid}"></i>środek <i style="--c:${look.high}"></i>góra</small>`);
-  const wm = document.createElement("button"); wm.className = "wmode";
-  wm.textContent = `Widok: ${look.name}`; wm.title = "Kliknij, żeby zobaczyć drugi wygląd: odcień albo warstwy";
-  wm.onclick = () => { waveLook = waveLook === "shade" ? "layers" : "shade"; localStorage.setItem("edytor.wave", waveLook); renderTimeline(); };
-  wave.h.append(wm);
+    `<div class="wlabel"><span>Dźwięk</span></div><small class="wkey" aria-label="Legenda"></small>`);
+  wave.r.id = "wave-row";
+  wave.b.innerHTML = `<div class="wave-rail" aria-hidden="true"></div><div class="wait editor-progress" hidden>
+    <span role="status"></span><progress aria-label="Analiza dźwięku"></progress></div>`;
+  wave.b.prepend(waveCanvas);
   // Clicking the ruler or the sound shows the show at that bar on the stage (only while VirtualDJ doesn't play it).
   for (const body of [ruler.b, wave.b]) {
     body.onclick = e => {
@@ -529,23 +720,24 @@ function renderTimeline() {
     };
     body.onmouseleave = () => { $("tltip").hidden = true; };
   }
-  wave.h.title = "Im wyżej, tym głośniej. Niebieskie: bas i stopa. " + (waveLook === "shade" ? "Turkusowe" : "Pomarańczowe") + ": wokal i synthy. "
-    + "Białe: hi-haty i klaski. Gdzie niebieskie znika, tam zwykle jest przerwa.";
-  const hasWave = waveFor(st.path);
-  if (st.energy || (hasWave && hasWave !== "pending")) { const c = document.createElement("canvas"); wave.b.append(c); }
-  else {
-    const t = document.createElement("span"); t.className = "wait";
-    t.textContent = st.energy_pending ? "Czytam dźwięk utworu…" : "Brak dźwięku: nie ma pliku albo format jest nieobsługiwany.";
-    wave.b.append(t);
-    if (st.energy_pending) { clearTimeout(renderTimeline.t); renderTimeline.t = setTimeout(load, 2500); }
-  }
+  waveFor(st.path);
+  updateWaveRow();
+  if (st.energy_pending) { clearTimeout(renderTimeline.t); renderTimeline.t = setTimeout(load, 2500); }
   styleRow();
   const auto = row("tl-lane lc-auto" + (st.auto_mute ? " muted" : ""), "<span>Automat</span>");
   msButtons(auto.h, [["Wycisz", "", st.auto_mute, st.auto_mute ? "Włącz automat" : "Wycisz automat",
     async () => { if (await post("/editor/lanes", { auto_mute: !st.auto_mute })) load(); }]]);
   ghost(auto.b);
   auto.b.onmousedown = e => { if (e.target === auto.b) boxPick(e, auto.b); };
-  laneItems(auto.b, st.items.filter(i => i.layer === "auto" && !AUTO_BELOW[i.effect]), "auto", i => i.end - i.start >= 0.5);   // accents are not loops
+  const stageAuto = st.items.filter(i => i.layer === "auto" && !AUTO_BELOW[i.effect]);
+  const pictured = stageAuto.flatMap(i => i.director_scope ? i.director_scope.map(([start, end]) => ({ ...i, start, end })) : [i]);
+  const isScene = i => i.effect === "stage_scene", scenes = pictured.filter(isScene);
+  laneItems(auto.b, pictured.filter(i => !isScene(i)), "auto", i => i.end - i.start >= 0.5);   // accents are not loops
+  // Scenes of the dynamics direction play over the loops, they do not replace them: a strip of their own below, so both names can be read.
+  auto.r.classList.toggle("has-scenes", scenes.length > 0);
+  laneItems(auto.b, scenes, "auto", () => false);
+  for (const it of scenes) for (const el of auto.b.querySelectorAll(`.tl-item[data-id="${it.id}"]`)) el.classList.add("scn");
+  for (const it of st.items) if (it.layer === "auto" && it.effect !== "autoloop" && !isScene(it)) auto.b.querySelector(`.tl-item[data-id="${it.id}"]`)?.classList.add("acc");    // flashes and strobes below the loops, never on them
   hitMarks(auto.b);
   for (const it of st.items.filter(i => i.solo)) {   // where a solo block keeps the automation off its lamps
     if (it.end < view.from || it.start > view.to || st.auto_mute || (laneOf(it.lane) && silenced(laneOf(it.lane)))) continue;
@@ -571,6 +763,7 @@ function renderTimeline() {
     r.b.onmousedown = e => { if (e.target === r.b) boxPick(e, r.b); };
     autoBelow(r.b, g);
     laneItems(r.b, mine, g);
+    ownRows(r.r, r.b, mine);
     if (!mine.length && !r.b.querySelector(".home-auto")) {
       const e = document.createElement("span"); e.className = "tl-empty";
       // Ready to record: always said. Otherwise once, while the track has no block of yours; later only under the mouse.
@@ -580,13 +773,13 @@ function renderTimeline() {
     }
   }
   const over = document.createElement("div"); over.className = "tl-over"; over.id = "tlover";
-  for (let bar = snap(Math.max(1, view.from), step); bar <= view.to; bar += step) {
-    if (bar <= view.from) continue;
-    const g = document.createElement("div"); g.className = "tl-grid" + ((bar - 1) % 16 === 0 ? " strong" : ""); g.style.left = pct(bar); over.append(g);
+  for (const [bar, kind] of marks) {
+    if (bar <= view.from || kind === "beat") continue;       // beats cover only the waveform at everyday zoom
+    const g = document.createElement("div"); g.className = `tl-grid${kind === "phrase" ? " strong" : ""}`; g.style.left = pct(bar); over.append(g);
   }
   const fine = fineGrid(snapStep, axisW / (view.to - view.from));
   if (fine) for (let bar = snap(Math.max(1, view.from), fine); bar <= Math.min(view.to, st.bars + 1); bar += fine) {
-    if (bar <= view.from || Math.abs((bar - 1) / step - Math.round((bar - 1) / step)) < 1e-6) continue;    // that line is there already
+    if (bar <= view.from || Math.abs(bar - Math.round(bar)) < 1e-6) continue;
     const g = document.createElement("div"); g.className = "tl-grid fine" + (Math.abs(bar * 4 - Math.round(bar * 4)) < 1e-6 ? " beat" : ""); g.style.left = pct(bar); over.append(g);
   }
   for (const [a, b] of [[view.from, 1], [st.bars + 1, view.to]]) if (b > a) {      // past the ends of the track
@@ -884,9 +1077,10 @@ let preset = null;                                // the one being edited: {was,
 let presetInfo = null;                            // /editor/presets
 const presetDirty = () => !!preset && JSON.stringify([preset.name.trim(), preset.spec]) !== preset.before;
 const BLINK_PL = { any: "jak w stylu", rare: "rzadko", medium: "średnio", often: "często" };
-const MOTION_PL = { stop: "stoją", circle: "koło", eight: "ósemka", pan: "na boki", tilt: "góra–dół", wave: "fala" };
+const MOTION_PL = { stop: "stoją", circle: "koło", eight: "ósemka", pan: "na boki", tilt: "góra–dół", wave: "fala", stagger_sweep: "przelot parami" };
 const CYCLE_PL = { 4: "wolno", 2: "średnio", 1: "szybko" };
-const POSITION_PL = { center: "środek parkietu", dj: "na DJ-a", crossed: "na krzyż", up: "w górę", down: "w dół", fan: "wachlarz", decenter: "na zewnątrz", left: "w lewo", right: "w prawo" };
+const POSITION_PL = { center: "środek parkietu", dj: "na DJ-a", crossed: "na krzyż", up: "w górę", down: "w dół", fan: "wachlarz", decenter: "na zewnątrz", left: "w lewo", right: "w prawo",
+  cross_fan: "krzyżowe wiązki", pillar_pairs: "pionowe słupy" };
 function changedPresets(names) {
   const list = st.presets_changed.filter(n => names.includes(n));
   return list.map(n => `<div class="card"><h3>„${esc(n)}” zmienił się później</h3>
@@ -1007,15 +1201,15 @@ function fadeLane(lane) {
   ghost(r.b);
   laneItems(r.b, mine, "fade");
   // Blocks of different lamps at the same time do not cover each other: each gets its own strip (heads, PARs, COB).
-  const order = Object.keys(LAMPS_PL), apart = (a, b) => a.start < b.end && b.start < a.end && !a.groups.some(g => b.groups.includes(g));
+  const order = Object.keys(FADE_PL), apart = (a, b) => a.start < b.end && b.start < a.end && !a.groups.some(g => b.groups.includes(g));
   for (const it of mine) {
     if (!mine.some(o => apart(it, o))) continue;
     const at = it.groups.map(g => order.indexOf(g)), top = Math.min(...at), n = Math.max(...at) - top + 1;
     const el = r.b.querySelector(`.tl-item[data-id="${it.id}"]`);
     if (!el || n > at.length) continue;                // heads and COB together: no strip of their own
     el.classList.add("thin");
-    el.style.top = `calc(.2rem + (100% - .4rem) * ${top / 3})`; el.style.bottom = `calc(.2rem + (100% - .4rem) * ${(3 - top - n) / 3} + 1px)`;
-    const text = el.querySelector("span"); if (text) text.textContent = it.groups.map(g => LAMPS_PL[g]).join(", ");
+    el.style.top = `calc(.2rem + (100% - .4rem) * ${top / 4})`; el.style.bottom = `calc(.2rem + (100% - .4rem) * ${(4 - top - n) / 4} + 1px)`;
+    const text = el.querySelector("span"); if (text) text.textContent = it.groups.map(g => FADE_PL[g]).join(", ");
   }
   if (!mine.length) r.b.insertAdjacentHTML("beforeend", `<span class="tl-empty">Pusto. Przeciągnij tu myszą albo kliknij +</span>`);
   r.b.onmousedown = e => { if (e.target === r.b) drawBlock(e, r.b, makeFade); };
@@ -1184,7 +1378,7 @@ function renderPanel(force) {
   for (const id of picked) if (!st.items.some(i => i.id === id)) picked.delete(id);
   if (selected === null || !picked.has(selected)) picked.clear();
   const kind = chosen().length > 1 ? "many" : selected !== null && st.items.some(i => i.id === selected) ? "item"
-    : (armed.size || recOpen) ? "rec" : preset ? "preset" : styleBlock() ? "style" : "sections";
+    : armed.size ? "rec" : preset ? "preset" : styleBlock() ? "style" : "sections";
   if (kind !== "style" && kind !== "preset") stylePick = null;
   if (kind !== "item" && kind !== "many" && selected !== null) selected = null;
   const insp = $("insp");
@@ -1198,6 +1392,8 @@ function renderPanel(force) {
         && ["INPUT", "SELECT"].includes(document.activeElement.tagName)) return;
   }
   const focused = insp.contains(document.activeElement) ? document.activeElement.id : "";
+  const place = `${st.path}|${kind}|${selected}`, top = renderPanel.place === place ? insp.scrollTop : 0;    // the same block: where you had scrolled to
+  renderPanel.place = place;
   panelKind = kind; panelItem.refresh = null;
   if (kind === "many") panelMany(insp);
   else if (kind === "rec") panelRec(insp);
@@ -1205,18 +1401,18 @@ function renderPanel(force) {
   else if (kind === "preset") panelPreset(insp);
   else if (kind === "style") panelStyle(insp);
   else panelSections(insp);
-  if (focused && $(focused) && !$(focused).disabled) $(focused).focus();
+  insp.scrollTop = top;
+  if (focused && $(focused) && !$(focused).disabled) $(focused).focus({ preventScroll: true });
 }
 
 function panelRec(insp) {
   const groups = st.lanes.filter(l => armed.has(l.name)).map(l => GROUP_PL[l.group]);
   const allGroups = new Set(recLanes().map(l => l.group)).size === new Set(st.lanes.filter(l => armed.has(l.name)).map(l => l.group)).size;
-  const title = !groups.length ? "Nagrywanie: wybierz ścieżkę" : allGroups ? "Nagrywanie: wszystkie lampy" : "Nagrywanie: " + groups.join(" i ");
+  const title = allGroups ? "Nagrywanie: wszystkie lampy" : "Nagrywanie: " + groups.join(" i ");
   const seg = (name, items, cur) => `<div class="seg" role="group" aria-label="${name}">${items.map(([v, l]) =>
     `<button data-v="${v}" aria-pressed="${v === cur}">${l}</button>`).join("")}</div>`;
   insp.innerHTML = `
     <h2 class="rech"><i class="dot-rec" aria-hidden="true"></i>${esc(title)}</h2>
-    ${groups.length ? "" : `<p class="lead">Kliknij ● przy nazwie ścieżki, na którą chcesz nagrywać. Klawisze innych grup nic nie zapiszą.</p>`}
     <div class="ctrls">
       <div class="ctrl"><small>Tryb</small>${seg("Tryb", [["overdub", "Dogrywanie"], ["replace", "Zastępowanie"]], rec.mode)}</div>
       <div class="ctrl"><small>Równaj do rytmu</small>${seg("Równaj do rytmu", QUANT.map(([v, l]) => [String(v), l]), String(rec.quant))}</div>
@@ -1231,21 +1427,27 @@ function panelRec(insp) {
       <button class="btn btn-rec" id="stop">Zakończ nagrywanie</button>
       <button class="btn" id="undo" ${st.can_undo ? "" : "disabled"}>Cofnij</button>
       ${st.undo_take ? `<button class="btn" id="undotake">Cofnij całe nagranie</button>` : ""}
-      <button class="btn-text" id="closerec">Zamknij panel</button>
-      <span class="hint">Dolny rząd świeci, póki trzymasz. Reszta do następnego klawisza.</span>
+      <span class="hint">Kliknij pad albo naciśnij klawisz. Dolny rząd działa, póki trzymasz.</span>
     </div>`;
   const [mode, quant] = insp.querySelectorAll(".ctrls .seg");
   for (const b of mode.children) b.onclick = () => { rec.mode = b.dataset.v; renderPanel(true); };
   for (const b of quant.children) b.onclick = () => { rec.quant = +b.dataset.v; renderPanel(true); };
-  $("punch").onchange = e => { rec.punch = e.target.checked; $("pfrom").disabled = $("pto").disabled = !rec.punch; placePunch(); };
-  $("pfrom").onchange = e => { rec.from = typedBar(e.target, rec.from) ?? rec.from; e.target.value = at0(rec.from); placePunch(); };
-  $("pto").onchange = e => { rec.to = typedBar(e.target, rec.to, st.bars + 1) ?? rec.to; e.target.value = at0(rec.to); placePunch(); };
+  $("punch").onchange = e => { rec.punch = e.target.checked; rec.section = false; $("pfrom").disabled = $("pto").disabled = !rec.punch; placePunch(); };
+  const range = (el, field) => {
+    const bar = typedBar(el, rec[field], st.bars + 1), next = { from: rec.from, to: rec.to, [field]: bar };
+    if (field === "from" && bar !== null && next.to <= bar) next.to = Math.min(st.bars + 1, bar + 8);     // a later start takes the end with it
+    if (bar === null) flash("Wpisz czas, np. 1:25.");
+    else if (next.to <= next.from) flash("Koniec fragmentu musi być po początku.");
+    else Object.assign(rec, next);
+    $("pfrom").value = at0(rec.from); $("pto").value = at0(rec.to); placePunch();
+  };
+  $("pfrom").onchange = e => range(e.target, "from");
+  $("pto").onchange = e => range(e.target, "to");
   timeArrows($("pfrom"), rec.from); timeArrows($("pto"), rec.to, st.bars + 1);
   $("latency").oninput = e => { rec.latency = +e.target.value || 0; };
-  $("stop").onclick = async () => { await endRecording(); load(); };
+  $("stop").onclick = () => { disarm(); render(); };
   if ($("undotake")) $("undotake").onclick = undoTake;
   $("undo").onclick = undo;
-  $("closerec").onclick = () => { disarm(); render(); };
   for (const g of Object.keys(LAMPS_PL)) {
     const input = $("fader-" + g).querySelector("input");
     input.oninput = () => moveFader(g, input.value / 100);
@@ -1275,7 +1477,7 @@ async function sendTapes() {
 const fadersRec = () => armed.size > 0 && deskHere() && !player.paused && live.bar >= 1 && live.bar < st.bars + 1
   && (!rec.punch || (live.bar >= rec.from && live.bar < rec.to));
 const auditions = inTurn();         // keys and sliders shown on the stage: in the order you moved them
-const tryOut = body => auditions(() => fetch("/editor/audition", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null));
+const tryOut = body => auditions(() => fetch("/editor/audition", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(4000) }).catch(() => null));
 const sendFader = (group, level) => tryOut({ path: st.path, fade: group, level });
 function moveFader(g, level) {
   if (!deskOn()) return;
@@ -1336,7 +1538,7 @@ function renderKeyboard() {
       <div class="kb-label">${parts(r).map(p => `<b class="${look(p)}">${GROUP_TITLE[p.group]}</b>`).join("")}</div>
       <div class="kb-keys">${parts(r).flatMap(p => [...p.keys].map(k => [p, k])).map(([p, k]) => { const a = st.keys[k]; if (!a) return "";
         const sw = a.swatch ? `<i class="kb-swatch">${a.swatch.map(c => `<s style="background:${esc(c)}"></s>`).join("")}</i>` : "";
-        return `<div class="kb-key ${look(p)}${held.has(k) ? " on" : ""}" id="key-${k}" title="${esc(a.label)}${a.kind === "hold" ? " (trzymaj)" : ""}"><em>${k.toUpperCase()}</em><span>${esc(a.label)}</span>${sw}</div>`; }).join("")}</div>
+        return `<button type="button" class="kb-key ${look(p)}${held.has(k) ? " on" : ""}" id="key-${k}" data-light-key="${k}" title="${esc(a.label)}${a.kind === "hold" ? " (trzymaj)" : ""}"><em>${k.toUpperCase()}</em><span>${esc(a.label)}</span>${sw}</button>`; }).join("")}</div>
     </div>`).join("");
 }
 
@@ -1362,7 +1564,7 @@ function fadeCard(it) {
       <h3>Jasność</h3>
       <div class="fade-row">${FADE_PRESETS.map(([name, a, b], n) => `<button class="btn" id="fp${n}" aria-pressed="${it.from === a && it.to === b}">${name}</button>`).join("")}</div>
       ${slider("ffrom", "Początek", it.from)}${slider("fto", "Koniec", it.to)}
-      <div class="fade-row" role="group" aria-label="Lampy"><span>Lampy</span>${Object.entries(LAMPS_PL).map(([k, name]) =>
+      <div class="fade-row" role="group" aria-label="Lampy"><span>Lampy</span>${Object.entries(FADE_PL).map(([k, name]) =>
         `<button class="btn" id="fl-${k}" aria-pressed="${it.groups.includes(k)}">${name}</button>`).join("")}</div>
       <p>Po klocku światło od razu wraca do normy. Twoje błyski i strobo (Z, X, C) zostają na pełnej mocy.</p>
     </div>`;
@@ -1377,7 +1579,7 @@ function wireFade(it) {
     };
     $(id).onchange = () => setFade(it, { [field]: +$(id).value / 100 });
   }
-  for (const k of Object.keys(LAMPS_PL)) $("fl-" + k).onclick = () => {
+  for (const k of Object.keys(FADE_PL)) $("fl-" + k).onclick = () => {
     const next = groups.includes(k) ? groups.filter(g => g !== k) : [...groups, k];
     if (!next.length) return flash("Zostaw co najmniej jedne lampy.");
     groups = next; $("fl-" + k).setAttribute("aria-pressed", next.includes(k));
@@ -1393,11 +1595,12 @@ function homeCard(it) {
         `<button class="btn" id="hl-${k}" aria-pressed="${it.look === k}">${name}</button>`).join("")}</div>
       <div class="fade-row" role="group" aria-label="Światła"><span>Światła</span>${Object.entries(HOME_PL).map(([k, name]) =>
         `<button class="btn" id="hg-${k}" aria-pressed="${it.groups.includes(k)}">${name}</button>`).join("")}</div>
+      ${it.look === "color" || it.look === "dark" ? "" : tempoRow("Tempo", "ht", [null, ...st.home_tempos], it.tempo ?? null, "zwykłe")}
       ${it.look === "rainbow" || it.look === "dark" ? "" : `<div class="fade-row prcolors"><span>Kolory</span>${(it.colors || []).map((c, i) =>
         `<span class="prcolor"><input type="color" data-hc="${i}" value="${c}" aria-label="Kolor ${i + 1}"><button data-hx="${i}" aria-label="Usuń kolor ${i + 1}">×</button></span>`).join("")}
         ${it.colors ? "" : `<span class="hint">takie jak w pokazie</span>`}${(it.colors || []).length < 4 ? `<button class="btn" id="hcadd">${it.colors ? "Dodaj" : "Wybierz własne"}</button>` : ""}</div>`}
-      ${it.look === "dark" ? "" : `<label class="gain"><span>Jasność</span><input type="range" id="hlevel" min="5" max="100" step="5" value="${pct}"><output id="hlevelv">${pct}%</output></label>`}
-      ${it.groups.some(g => g === "strips" || g === "back") ? `<p>Listwy i lampa za monitorem są wolne: w ruchomych efektach zmieniają kolor co kilka sekund, a błysk na prawdziwych listwach może się spóźnić.</p>` : ""}
+      ${it.look === "dark" ? "" : `<label class="gain"><span>Jasność</span><input type="range" id="hlevel" min="0" max="100" step="5" value="${pct}"><output id="hlevelv">${pct}%</output></label>`}
+      ${it.groups.some(g => g === "strips" || g === "back") ? `<p>Listwy i lampa za monitorem przyjmują nowy kolor najwyżej co kilka sekund, więc szybkie tempo widać na Hue, Hexie i Glide.</p>` : ""}
     </div>`;
 }
 function wireHome(it) {
@@ -1413,11 +1616,127 @@ function wireHome(it) {
     if (!next.length) return flash("Zostaw co najmniej jedne światła.");
     groups = next; $("hg-" + k).setAttribute("aria-pressed", next.includes(k)); set({ lamps: next });
   };
+  for (const b of document.querySelectorAll("[data-ht]")) b.onclick = () => set({ tempo: b.dataset.ht ? +b.dataset.ht : null });
   const colors = [...(it.colors || [])];
   for (const c of document.querySelectorAll("[data-hc]")) c.onchange = () => { colors[+c.dataset.hc] = c.value; set({ colors }); };
   for (const c of document.querySelectorAll("[data-hx]")) c.onclick = () => { colors.splice(+c.dataset.hx, 1); set({ colors: colors.length ? colors : null }); };
   if ($("hcadd")) $("hcadd").onclick = () => set({ colors: [...colors, ["#ff2050", "#2060ff", "#20ffb0", "#ffb020"][colors.length]] });
   if ($("hlevel")) { $("hlevel").oninput = () => { $("hlevelv").textContent = `${$("hlevel").value}%`; }; $("hlevel").onchange = () => set({ level: +$("hlevel").value / 100 }); }
+}
+// Buttons for a tempo in bars: how often the thing happens.
+const tempoRow = (name, attr, list, now, none) => `<div class="fade-row" role="group" aria-label="${name}"><span>${name}</span>${list.map(v =>
+  `<button class="btn" data-${attr}="${v ?? ""}" aria-pressed="${v === now}">${v === null ? none : BARS_PL[v]}</button>`).join("")}<small class="hint">taktu</small></div>`;
+const tune = (it, body) => { stillAt = null; change("/editor/item/tune", { id: it.id, ...body }); };
+// What this kind of block does: a strobe or a flash, a laser, a movement, a colour.
+function kindCard(it) {
+  const pickers = (colors, max) => `<div class="fade-row prcolors"><span>Kolory</span>${colors.map((c, i) => `<span class="prcolor"><input type="color" data-kc="${i}" value="${c}" aria-label="Kolor ${i + 1}">${max > 1 ? `<button data-kx="${i}" aria-label="Usuń kolor ${i + 1}">×</button>` : ""}</span>`).join("")}${colors.length < max ? `<button class="btn" id="kcadd">Dodaj</button>` : ""}</div>`;
+  const options = (values, chosen) => values.map(v => `<option value="${esc(v.id)}" ${v.id === chosen ? "selected" : ""}>${esc(v.name)}</option>`).join("");
+  const gobo = st.gobos?.length ? `<label class="fade-row"><span>Gobo</span><select class="field" id="kgobo">${options(st.gobos.map(g =>
+    g.physical === false ? { ...g, name: `${g.name} (podgląd 3D)` } : g), it.gobo || "open")}</select></label>` : "";
+  if (it.on) return `<div class="card fade-card"><h3>${it.effect === "strobe" ? "Strobo" : "Błysk"}</h3>
+      ${it.effect === "strobe" ? `<label class="fade-row"><span>Błyski</span><select class="field" id="ktiming">
+        <option value="music" ${it.timing === "music" ? "selected" : ""} ${st.heard ? "" : "disabled"}>Do muzyki</option>
+        <option value="hz" ${it.timing === "music" ? "" : "selected"}>Stałe Hz</option></select></label>
+        ${it.timing === "music" ? "" : `<label class="gain"><span>Tempo</span><input type="range" id="khz" min="1" max="12" step="1" value="${it.hz}"><output id="khzv">${it.hz}/s</output></label>`}` : ""}
+      <div class="fade-row" role="group" aria-label="Lampy"><span>Lampy</span>${Object.entries(LAMPS_PL).map(([k, name]) => `<button class="btn" data-kl="${k}" aria-pressed="${it.on.includes(k)}">${k === "heads" && it.one_head ? `Głowa ${it.one_head.split("_").at(-1)}` : name}</button>`).join("")}</div>
+      ${pickers([it.color], 1)}</div>`;
+  if (it.effect === "laser") return `<div class="card fade-card"><h3>Laser</h3>
+      <div class="fade-row" role="group" aria-label="Laser"><span>Który</span>${rig.fixtures.filter(f => f.kind === "laser").map(f => [f.key, esc(f.name)]).map(([k, name]) => `<button class="btn" data-kz="${k}" aria-pressed="${it.laser === k}">${name}</button>`).join("")}</div>
+      <label class="fade-row"><span>Wzór</span><select class="field" id="klook" ${st.laser_presets?.[it.laser]?.length ? "" : "disabled"}>
+        <option value="">Domyślny</option>${options(st.laser_presets?.[it.laser] || [], it.look)}</select></label>
+      <label class="fade-row"><input type="checkbox" id="klaseronly" ${it.laser_only ? "checked" : ""}> Tylko lasery</label>
+      ${it.laser_only ? `<label class="fade-row"><span>Wygaszenie tła</span><select class="field" id="kdarklead">
+        ${[0, 1, 2, 4].map(s => `<option value="${s}" ${s === it.dark_lead ? "selected" : ""}>${s ? `${s} s wcześniej` : "razem z wejściem"}</option>`).join("")}</select></label>` : ""}
+      ${tempoRow("Miga co", "kb", [null, ...st.blinks], it.blink ?? null, "świeci ciągle")}
+      ${it.blink && !st.blink_tried.includes(it.laser) ? `<p>Miganie widać na razie tylko w podglądzie. Prawdziwy laser świeci w tym klocku ciągle, dopóki nie sprawdzimy migania przy lampach.</p>` : ""}</div>`;
+  if (it.move) {
+    const choice = (field, names) => `<select class="field" data-km="${field}" aria-label="${field}">${st.moves[field].map(v => `<option value="${v}" ${v === it.move[field] ? "selected" : ""}>${names[v] ?? v}</option>`).join("")}</select>`;
+    return `<div class="card fade-card movecard"><h3>Ruch głów</h3>
+      <div class="fade-row"><span>Celują</span>${choice("position", POSITION_PL)}</div>
+      <div class="fade-row"><span>Ruch</span>${choice("motion", MOTION_PL)}</div>
+      ${it.move.motion === "stop" ? "" : `<div class="fade-row"><span>Raz na</span>${choice("cycle", Object.fromEntries(st.moves.cycle.map(c => [c, `${BARS_PL[c]} ${c > 1 ? "takty" : "taktu"}`])))}</div>
+      <div class="fade-row"><span>Wielkość</span>${choice("size", { small: "mała", medium: "średnia", large: "duża" })}</div>
+      <div class="fade-row"><span>Głowy</span>${choice("phase", { together: "razem", mirror: "w lustrze", alternate: "na zmianę", wave: "jedna po drugiej" })}</div>`}${gobo}</div>`;
+  }
+  if (["move", "circle", "spot"].includes(it.effect) && gobo) return `<div class="card fade-card"><h3>Głowy</h3>${gobo}</div>`;
+  if (it.effect === "palette" && it.swatch) return `<div class="card fade-card"><h3>Kolory</h3>${pickers(it.swatch, 4)}</div>`;
+  return "";
+}
+function wireKind(it) {
+  if ($("khz")) { $("khz").oninput = () => { $("khzv").textContent = `${$("khz").value}/s`; }; $("khz").onchange = () => tune(it, { hz: +$("khz").value }); }
+  if ($("ktiming")) $("ktiming").onchange = e => tune(it, { timing: e.target.value });
+  if ($("klook")) $("klook").onchange = e => tune(it, { look: e.target.value || null });
+  if ($("klaseronly")) $("klaseronly").onchange = e => tune(it, { laser_only: e.target.checked });
+  if ($("kdarklead")) $("kdarklead").onchange = e => tune(it, { dark_lead: Number(e.target.value) });
+  if ($("kgobo")) $("kgobo").onchange = e => tune(it, { gobo: e.target.value === "open" ? null : e.target.value });
+  let on = it.on;                                    // two quick clicks count both
+  for (const b of document.querySelectorAll("[data-kl]")) b.onclick = () => {
+    const k = b.dataset.kl, next = on.includes(k) ? on.filter(g => g !== k) : [...on, k];
+    if (!next.length) return flash("Zostaw co najmniej jedne lampy.");
+    on = next; b.setAttribute("aria-pressed", next.includes(k)); tune(it, { lamps: next });
+  };
+  for (const b of document.querySelectorAll("[data-kz]")) b.onclick = () => tune(it, { laser: b.dataset.kz });
+  for (const b of document.querySelectorAll("[data-kb]")) b.onclick = () => tune(it, { blink: b.dataset.kb ? +b.dataset.kb : null });
+  for (const x of document.querySelectorAll("[data-km]")) x.onchange = () => { x.blur(); tune(it, { move: { [x.dataset.km]: x.dataset.km === "cycle" ? +x.value : x.value } }); };
+  const colors = it.on ? [it.color] : [...(it.swatch || [])], send = () => tune(it, it.on ? { color: colors[0] } : { colors });
+  for (const c of document.querySelectorAll("[data-kc]")) c.onchange = () => { colors[+c.dataset.kc] = c.value; send(); };
+  for (const c of document.querySelectorAll("[data-kx]")) c.onclick = () => { if (colors.length < 2) return flash("Zostaw co najmniej jeden kolor."); colors.splice(+c.dataset.kx, 1); send(); };
+  if ($("kcadd")) $("kcadd").onclick = () => { colors.push(["#ff2050", "#2060ff", "#20ffb0", "#ffb020"][colors.length]); send(); };
+}
+// How strong the block is from its start to its end: points on a line, the same for every kind of block.
+const CURVES = [["Równo", [[0, 1], [1, 1]]], ["Narasta", [[0, 0.1], [1, 1]]], ["Opada", [[0, 1], [1, 0.1]]], ["Finał", [[0, 0.1], [0.75, 0.1], [1, 1]]],
+  ["Uderzenie", [[0, 0.1], [0.75, 0.1], [0.75, 1], [1, 1]]], ["Fale", [[0, 0.2], [0.25, 1], [0.5, 0.2], [0.75, 1], [1, 0.2]]]];
+const curveOf = it => it.curve || (it.effect === "fade" ? [[0, it.from], [1, it.to]] : [[0, 1], [1, 1]]);
+function curveCard(it) {
+  if (!it.curved) return "";
+  return `<div class="card fade-card curve-card" id="curvecard"><h3>${it.effect === "fade" ? "Krzywa jasności" : "Siła w czasie klocka"}</h3>
+      <div class="cvbox" id="cvbox"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline vector-effect="non-scaling-stroke"/></svg></div>
+      <div class="cvaxis num"><span>${at1(it.start)}</span><output id="cvat"></output><span>${at1(it.end)}</span></div>
+      <div class="fade-row">${CURVES.map(([name], n) => `<button class="btn" data-cv="${n}">${name}</button>`).join("")}</div>
+      <p>Kliknij wykres, żeby dodać punkt, i ciągnij go. Prawy klawisz na punkcie go usuwa.</p></div>`;
+}
+function wireCurve(it) {
+  const box = $("cvbox"); if (!box) return;
+  let points = curveOf(it).map(p => [...p]);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const send = () => tune(it, { curve: it.effect !== "fade" && same(points, CURVES[0][1]) ? null : points });
+  const draw = () => {
+    box.querySelector("polyline").setAttribute("points", curvePoly(points));
+    box.querySelector("polygon").setAttribute("points", `0,100 ${curvePoly(points)} 100,100`);
+    for (const el of box.querySelectorAll(".cvp")) el.remove();
+    points.forEach(([x, y], i) => {
+      const p = document.createElement("i"); p.className = "cvp"; p.dataset.i = i; p.style.left = `${x * 100}%`; p.style.top = `${100 - y * 100}%`; box.append(p);
+    });
+    for (const b of document.querySelectorAll("[data-cv]")) b.setAttribute("aria-pressed", same(points, CURVES[+b.dataset.cv][1]));
+  };
+  const place = ev => { const r = box.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width, 1 - (ev.clientY - r.top) / r.height]; };
+  const beats = (it.end - it.start) * 4;             // the points catch the beats; with Shift they stand anywhere
+  const toBeat = (x, ev) => { if (ev.shiftKey) return x; const at = Math.round((it.start + x * (it.end - it.start) - 1) * 4) / 4 + 1; const b = (at - it.start) / (it.end - it.start); return Math.abs(b - x) < Math.min(0.02, 0.4 / beats) ? b : x; };
+  box.onpointerdown = e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); box.setPointerCapture(e.pointerId);
+    const was = points.map(p => [...p]);
+    let i = e.target.dataset.i;
+    if (i === undefined) {
+      if (points.length >= 32) return flash("Krzywa ma już 32 punkty.");
+      const [x, y] = place(e); ({ points, i } = curveAdd(points, toBeat(x, e), y));
+    }
+    i = +i; dragging = true; draw();
+    const say = () => { $("cvat").textContent = `${at1(it.start + points[i][0] * (it.end - it.start))}: ${Math.round(points[i][1] * 100)}%`; };
+    say();
+    box.onpointermove = ev => { const [x, y] = place(ev); points = curveMove(points, i, toBeat(x, ev), y); draw(); say(); };
+    box.onpointerup = box.onpointercancel = () => {
+      box.onpointermove = box.onpointerup = box.onpointercancel = null; dragging = false;
+      if (!same(points, was)) send();
+    };
+  };
+  box.oncontextmenu = e => {
+    e.preventDefault();
+    const i = e.target.dataset.i, next = i === undefined ? points : curveDrop(points, +i);
+    if (next.length !== points.length) { points = next; draw(); send(); }
+  };
+  for (const b of document.querySelectorAll("[data-cv]")) b.onclick = () => { points = CURVES[+b.dataset.cv][1].map(p => [...p]); draw(); send(); };
+  draw();
 }
 // The lane's own name ("Rec 2") says nothing, unless two lanes hold the same kind of blocks.
 const laneTwin = l => !!GROUP_TITLE[l.group] && l.name !== GROUP_TITLE[l.group] && st.lanes.some(o => o !== l && o.group === l.group);
@@ -1461,7 +1780,7 @@ function panelItem(insp) {
   const lane = it.layer === "auto" ? null : laneOf(it.lane);
   const g = lane ? lane.group : "auto";
   const key = lane && keyOf(it.label, lane.group);
-  const sw = it.effect === "palette" && swatchOf(it.label);
+  const sw = it.effect === "palette" && (swatchOf(it.label) || it.swatch);
   const len = it.end - it.start;
   insp.innerHTML = `
     <h2><i class="dot-rec" style="background:var(--${g});box-shadow:none" aria-hidden="true"></i>${esc(it.label)}</h2>
@@ -1471,6 +1790,7 @@ function panelItem(insp) {
       <dt>Długość</dt><dd class="num">${secs(len)}</dd>
     </dl>
     ${it.effect === "fade" ? fadeCard(it) : it.effect === "home" ? homeCard(it) : it.effect === "uv" || it.effect === "fog" ? `<div class="card"><h3>Siła</h3><label class="gain"><span>${it.effect === "uv" ? "UV" : "Dym"}</span><input type="range" id="fxlevel" min="10" max="100" step="5" value="${Math.round(it.level * 100)}"><output id="fxlevelv">${Math.round(it.level * 100)}%</output></label>${it.effect === "fog" ? "<p>Leci tylko, gdy gra muzyka: najwyżej 10 s, potem przerwa trzy razy tak długa (do 30 s).</p>" : ""}</div>` : ""}
+    ${kindCard(it)}${curveCard(it)}
     ${OFF[it.effect] && !st.allow?.[OFF[it.effect]] ? `<div class="card"><h3>Wyłączone w ustawieniach</h3>
       <p>${it.effect === "strobe" ? "Stroboskop nie jest włączony, więc ten blok świeci bez migania." : it.effect === "fog" ? "Dym nie jest włączony, więc ten blok nic nie robi." : "Lasery nie są włączone, więc ten blok nic nie świeci."} Włącza się to w pliku ustawień, w części „allow”.</p></div>`
       : it.effect === "laser" && it.lamps.some(k => st.lasers_blocked.includes(k)) ? `<div class="card"><h3>Tylko w symulatorze</h3>
@@ -1546,6 +1866,7 @@ function panelItem(insp) {
   }
   if (it.effect === "fade") wireFade(it);
   if (it.effect === "home") wireHome(it);
+  wireKind(it); wireCurve(it);
   wireLengths(insp);
   if ($("mcopy")) { $("mcopy").onclick = () => copyPicked(); $("mcut").onclick = cutBlocks; }
   if ($("mpaste")) $("mpaste").onclick = () => pasteBlocks();
@@ -1555,64 +1876,66 @@ function panelItem(insp) {
 }
 
 function panelSections(insp) {
-  const list = secDraft || st.sections;
-  const sorted = [...list].sort((a, b) => a.start_bar - b.start_bar);
-  const endOf = s => { const i = sorted.indexOf(s); return i + 1 < sorted.length ? sorted[i + 1].start_bar : st.bars + 1; };
-  const pick = st.sections.find(s => s.start_bar === secPick);
+  const list = st.sections, pick = list.find(s => s.start_bar === secPick);
   const playingSec = hereNow() ? sectionAt(live.bar) : null;
   const focus = pick || playingSec;
   insp.innerHTML = `
-    <div class="insp-top"><h2>Sekcje utworu</h2><span class="secacts">${st.undo_take ? `<button class="btn btn-sm" id="undotake">Cofnij całe nagranie</button>` : ""}<button class="btn btn-sm" id="addsec">Dodaj sekcję</button></span></div>
-    ${secDraft || pick ? "" : `<p class="lead">Kliknij sekcję, żeby zmienić jej rodzaj albo początek.</p>`}
+    <h2>Sekcje utworu</h2>
+    <div class="secacts">${st.undo_take ? `<button class="btn btn-sm" id="undotake">Cofnij całe nagranie</button>` : ""}<button class="btn btn-sm" id="hearsec" title="Szuka przerw i dropów po basie i układa sekcje od nowa">Ułóż z dźwięku</button><button class="btn btn-sm" id="addsec" title="Dzieli sekcję tam, gdzie stoi odtwarzanie">Podziel tutaj</button>
+      <button class="btn btn-sm" id="directorMark">Drop w tym miejscu</button><button class="btn btn-sm" id="directorReprises">Warianty powtórek</button></div>
+    ${pick ? "" : `<p class="lead">Zmiana działa od razu: automat przelicza się sam, twoje klocki zostają. Ctrl+Z cofa.</p>`}
     ${changedPresets(st.presets_changed)}
     <div class="seclist" id="seclist"></div>
-    ${secDraft ? `<p class="lead">Jeszcze niezapisane: oś i podgląd pokazują poprzednie sekcje.</p><div class="insp-foot tight"><button class="btn btn-ok" id="savesec">Zapisz sekcje i przelicz pokaz</button>
-      <button class="btn" id="dropsec">Porzuć zmiany</button></div>` : ""}
     <div class="card" id="seccard"></div>
+    <div id="directorpins">${(st.director_pins || []).map((p, i) => `<button class="btn btn-sm director-pin" data-pin="${i}">Przypięte ${at0(p.start)}–${at0(p.end)} · ${DIRECTOR_GROUP[p.group]}</button>`).join("")}</div>
     ${st.heard_grid ? `<div class="card" id="rytm"><h3>Rytm: ${+st.bpm.toFixed(1)} BPM</h3>
       <p class="lead">Usłyszany z pliku${st.heard_grid.steady ? "" : ". Tempo tego utworu się zmienia, więc światła mogą się rozjeżdżać"}${st.heard_grid.sure ? "." : ", początek taktu jest zgadywany."} Popraw, jeśli światła nie trafiają:</p>
       <div class="secacts">${[["half", "Pół uderzenia dalej"], ["beat", "Uderzenie dalej"], ["double", "Tempo ×2"], ["halve", "Tempo ÷2"]].map(([k, v]) => `<button class="btn btn-sm" data-fix="${k}">${v}</button>`).join("")}</div></div>` : ""}`;
   for (const b of insp.querySelectorAll("[data-fix]")) b.onclick = async () => { b.blur(); if (await post("/editor/grid", { fix: b.dataset.fix })) { await load(); view = fullView(st.bars); render(); } };
   wireChanged(insp);
+  $("directorMark").onclick = () => openDirector("drop", sectionAt(visibleBar()));
+  $("directorReprises").onclick = () => openDirector("reprises", focus);
+  $("directorpins").querySelectorAll("[data-pin]").forEach(b => {
+    b.onclick = () => openDirector("pin", null, st.director_pins[+b.dataset.pin]);
+  });
   if ($("undotake")) $("undotake").onclick = undoTake;
-  const box = $("seclist"); box.classList.toggle("draft", !!secDraft);
-  for (const s of sorted) {
+  const box = $("seclist");
+  for (const [i, s] of list.entries()) {
     const r = document.createElement("div");
-    r.className = "secrow" + (!secDraft && secPick === s.start_bar ? " sel" : "");
+    r.className = "secrow" + (secPick === s.start_bar ? " sel" : "");
     r.style.setProperty("--c", `var(--sec-${s.kind})`);
     r.innerHTML = `<i aria-hidden="true"></i>
-      <button class="pick" aria-pressed="${!secDraft && secPick === s.start_bar}" ${secDraft ? "disabled" : ""}><b>${KIND[s.kind] || esc(s.kind)}</b><span class="num">${at0(s.start_bar)}–${at0(endOf(s))}</span></button>
+      <button class="pick" aria-pressed="${secPick === s.start_bar}"><b>${KIND[s.kind] || esc(s.kind)}</b><span class="num">${at0(s.start_bar)}–${at0(s.end_bar)}</span></button>
       <select aria-label="rodzaj sekcji">${Object.entries(KIND).map(([k, v]) => `<option value="${k}" ${k === s.kind ? "selected" : ""}>${v}</option>`).join("")}</select>
-      <label class="from">od <input class="field" value="${at0(s.start_bar)}" inputmode="decimal" autocomplete="off" aria-label="początek sekcji"></label>
-      <button class="x" title="Usuń sekcję" aria-label="Usuń sekcję">×</button>`;
+      <label class="from">od <input class="field" value="${at0(s.start_bar)}" inputmode="decimal" autocomplete="off" aria-label="początek sekcji" ${i ? "" : "disabled"}></label>
+      <button class="x" title="Usuń sekcję: jej miejsce zajmie sąsiednia" aria-label="Usuń sekcję" ${list.length > 1 ? "" : "disabled"}>×</button>`;
     r.querySelector(".pick").onclick = () => pickSection(s.start_bar);
-    // First edit copies the saved sections into a draft; later edits change the draft row itself.
-    const target = () => {
-      if (secDraft) return s;
-      secDraft = st.sections.map(x => ({ ...x }));
-      return secDraft[st.sections.indexOf(s)];
-    };
-    r.querySelector("select").onchange = e => { const t = target(); t.kind = e.target.value; renderPanel(true); };
+    r.querySelector("select").onchange = e => { e.target.blur(); saveSections(setKind(list, i, e.target.value)); };
     timeArrows(r.querySelector("input"), s.start_bar);
     r.querySelector("input").onchange = e => {
       const bar = typedBar(e.target, s.start_bar);
-      if (bar === null) flash("Wpisz czas, np. 1:25."); else { flash(""); if (bar !== s.start_bar) target().start_bar = bar; }
+      if (bar === s.start_bar) return;
+      const next = bar === null ? null : startAt(list, i, bar);
+      e.target.blur();
+      if (next) return saveSections(next);
+      flash(bar === null ? "Wpisz czas, np. 1:25." : `Początek musi być między ${at0(list[i - 1].start_bar)} a ${at0(s.end_bar)}.`);
       renderPanel(true);
     };
-    r.querySelector(".x").onclick = () => { const t = target(); secDraft.splice(secDraft.indexOf(t), 1); renderPanel(true); };
+    r.querySelector(".x").onclick = () => saveSections(removeAt(list, i));
     box.append(r);
   }
-  $("addsec").onclick = () => {
-    if (!secDraft) secDraft = st.sections.map(x => ({ ...x }));
-    const last = [...secDraft].sort((a, b) => a.start_bar - b.start_bar).pop();
-    secDraft.push({ kind: "drop", start_bar: Math.min(st.bars, last ? last.start_bar + 16 : 1), end_bar: st.bars + 1 });
-    renderPanel(true);
+  $("hearsec").onclick = async () => {
+    selected = null;
+    if (await post("/editor/sections/hear")) flash("Sekcje ułożone z dźwięku, automat przeliczony. Twoje klocki zostały. Ctrl+Z cofa.", false);
+    await load();
   };
-  if (secDraft) { $("savesec").onclick = saveDraft; $("dropsec").onclick = () => { secDraft = null; renderPanel(true); }; }
+  $("addsec").onclick = () => {
+    const out = splitAt(list, hereNow() ? live.bar : stillBar());
+    out.error ? flash(out.error) : saveSections(out.sections, "Podzielone. Wybierz rodzaj nowej sekcji.");
+  };
 
   const card = $("seccard");
-  if (secDraft) card.remove();                       // it speaks of the saved parts, not of what you are changing
-  else if (focus) {
+  if (focus) {
     const autoIn = st.items.filter(i => i.layer === "auto" && i.start < focus.end_bar && i.end > focus.start_bar);
     const loops = [...new Set(autoIn.filter(i => i.effect === "autoloop").map(i => i.label))];
     const hits = autoIn.filter(i => i.end - i.start < 0.6).length;
@@ -1623,16 +1946,311 @@ function panelSections(insp) {
       ${pick ? `<div class="secacts"><button class="btn btn-rec" id="recsec" title="Nagrywa tylko ${at0(pick.start_bar)}–${at0(pick.end_bar)}">Nagraj w tej sekcji</button>
         <button class="btn" id="copysec" ${own.length ? "" : "disabled"}>Kopiuj moje klocki (${own.length})</button>
         <button class="btn" id="pastesec" ${st.clipboard ? "" : "disabled"}>Wklej tu${st.clipboard ? ` (${st.clipboard})` : ""}</button></div>
+        <div class="secacts"><button class="btn" id="directorPin">Przypnij odcinek</button>
+        <button class="btn" id="directorVariant">Wypróbuj wariant</button>
+        ${pick.kind === "drop" ? '<button class="btn" id="directorPlayDrop">Odtwórz wejście</button><button class="btn" id="directorMoveDrop">Przesuń drop</button>' : ""}</div>
+        ${pick.kind === "drop" && list.filter(s => s.kind === "drop").length > 1 ? `<div class="secacts"><button class="btn" id="directorLink">To jest ten sam refren</button></div>` : ""}
+        ${pick.kind === "drop" ? `<div class="secacts"><button class="btn" id="templateSave">Zapisz przejście jako szablon</button>
+          <button class="btn" id="templateApply">Użyj szablonu przejścia</button></div>` : ""}
 ` : ""}`;
     if (pick) {
       $("recsec").onclick = () => recordInSection(pick);
       $("copysec").onclick = () => copyBlocks(own.map(i => i.id), pick.start_bar, "Kliknij sekcję, w której mają być, i „Wklej tu”.");
       $("pastesec").onclick = () => pasteBlocks(pick.start_bar);
+      $("directorPin").onclick = () => openDirector("pin", pick);
+      $("directorVariant").onclick = () => openDirector("variant", pick);
+      if ($("directorMoveDrop")) $("directorMoveDrop").onclick = () => openDirector("drop", pick, null, true);
+      if ($("directorPlayDrop")) $("directorPlayDrop").onclick = () => openDirector("listen", pick);
+      if ($("directorLink")) $("directorLink").onclick = () => openDirector("link", pick);
+      if ($("templateSave")) $("templateSave").onclick = () => openDirector("template-save", pick);
+      if ($("templateApply")) $("templateApply").onclick = () => openDirector("template-apply", pick);
     }
   } else {
     card.innerHTML = `<h3>Automat</h3><p>Styl <b>${esc(st.style || "–")}</b>${st.auto_mute ? ", wyciszony" : ""}. Wybierz sekcję, żeby zobaczyć, co w niej gra automat, i nagrać w niej przebieg.</p>`;
   }
 }
+const DIRECTOR_GROUP = { scene: "Scena", heads: "Głowy", pars: "PAR-y", cob: "COB" };
+let director = null;
+const directorInput = (name, label, value, step = 1) =>
+  `<label>${label} <input class="field" name="${name}" type="number" step="${step}" required value="${value}"></label>`;
+
+// A place in the track is typed as time, like everywhere in Edycja; `data-bar` keeps the exact bar until you change it.
+const directorTime = (name, label, bar) =>
+  `<label>${label} <input class="field time" name="${name}" data-bar="${bar}" required autocomplete="off" spellcheck="false" value="${fmtTime(barToSec(bar))}"></label>`;
+function directorBar(field) {
+  if (field.dataset.bar) return Number(field.dataset.bar);
+  const sec = parseTime(field.value);
+  field.setCustomValidity(sec === null ? "Wpisz czas, na przykład 1:40" : "");
+  return sec === null ? null : gridSecToBar(st, sec);
+}
+function setDirectorBar(field, bar) { field.dataset.bar = bar; field.value = fmtTime(barToSec(bar)); field.setCustomValidity(""); }
+
+function templateFields(section, preview) {
+  const drop = section.start_bar, before = st.sections.find(s => s.end_bar === drop);
+  const start = before?.kind === "build" ? before.start_bar : Math.max(1, drop - 8);
+  const end = Math.min(section.end_bar, drop + 4);
+  const fields = [directorTime("start", "Od", start), directorTime("drop", "Wejście", drop), directorTime("end", "Do", end)];
+  if (preview) fields.push(directorTime("bar", "Podgląd w", drop));
+  return `<div class="secacts">${fields.join("")}</div>`;
+}
+
+async function loadTemplates(current) {
+  const select = $("directorfields").querySelector("[name=template]");
+  const status = $("directorstatus");
+  status.textContent = "Wczytuję szablony…";
+  const response = await fetch("/editor/rezyseria/templates", { signal: AbortSignal.timeout(10000) }).catch(() => null);
+  const data = await response?.json().catch(() => null);
+  if (director !== current) return;
+  if (!response?.ok || !Array.isArray(data?.templates)) {
+    status.textContent = data?.error || "Nie udało się wczytać szablonów.";
+    return;
+  }
+  if (!data.templates.length) {
+    status.textContent = "Najpierw zapisz szablon z wybranego dropu.";
+    return;
+  }
+  select.replaceChildren(...data.templates.map(t => new Option(t.name, t.id)));
+  select.disabled = false;
+  $("directorpreview").disabled = false;
+  status.textContent = "";
+}
+
+function openDirector(action, section, pin = null, moving = false) {
+  if (director) stopDirectorMotion();
+  const at = Math.max(1, Math.min(st.bars, Math.round(visibleBar())));
+  const start = pin?.start ?? section?.start_bar ?? at;
+  const end = pin?.end ?? section?.end_bar ?? Math.min(st.bars + 1, start + 8);
+  director = { action, path: st.path, pin, oldStart: moving ? start : null, comparison: null, request: 0,
+               anchor: section?.start_bar ?? at, which: "after" };
+  $("directorwindows").replaceChildren();
+  $("directorwindowlabel").hidden = true;
+  $("directortitle").textContent = { pin: pin ? "Edytuj przypięcie" : "Przypnij odcinek", variant: "Wariant odcinka",
+    drop: moving ? "Przesuń drop" : "Drop w tym miejscu", reprises: "Warianty powtórek", link: "To jest ten sam refren",
+    listen: "Odtwórz wejście",
+    "template-save": "Zapisz szablon przejścia", "template-apply": "Użyj szablonu przejścia" }[action];
+  const group = `<label>Grupa <select name="group">${Object.entries(DIRECTOR_GROUP).map(([id, label]) =>
+    `<option value="${id}" ${(pin?.group || (action === "variant" ? "heads" : "scene")) === id ? "selected" : ""}>${label}</option>`).join("")}</select></label>`;
+  const dropStart = moving ? start : at;
+  const dropLength = moving ? end - start : Math.max(1, Math.min(8, end - at));
+  if (action === "drop") director.previewMarker = dropStart;
+  if (action === "template-apply") director.previewMarker = section.start_bar;
+  const previewAt = action === "drop" ? dropStart : Math.round(Math.min(st.bars, Math.max(start, Math.min(end - .25, at))) * 16) / 16;
+  const bar = action === "pin" ? "" : directorTime("bar", "Podgląd w", previewAt);
+  const style = `<label>Styl <select name="style">${[...new Set([...(st.styles || []), ...(st.presets || [])])].map(s =>
+    `<option value="${esc(s)}" ${s !== st.style && s === st.styles.find(s => s !== st.style) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label>`;
+  const fields = {
+    pin: `<p>Bloki automatu tej grupy zostaną w wybranym zakresie przy przeliczaniu pokazu. Akcenty z analizy rytmu działają dalej.</p><div class="secacts">${directorTime("start", "Od", start)}${directorTime("end", "Do", end)}${group}</div>`,
+    variant: `<p>Wybierz zakres i porównaj jedną chwilę w obu wersjach na scenie. Przypięcia i twoje klocki mają pierwszeństwo.</p><div class="secacts">${directorTime("start", "Od", start)}${directorTime("end", "Do", end)}${group}${style}${bar}</div>`,
+    drop: `<p>Drop zacznie się na najbliższym pełnym takcie. Lasery automatu idą za nim, twoje zostają. Możesz dobrać, ile światła przeliczyć przed wejściem i po nim.</p><div class="secacts">${directorTime("start", "Początek", dropStart)}${directorInput("length", "Długość dropu (takty)", dropLength)}${directorInput("before", "Zmień przed (takty)", 1, .0625)}${directorInput("after", "Zmień po (takty)", 2, .0625)}${bar}</div>`,
+    reprises: `<p>Podobna melodia łączy powracające dropy. Ich kolejność decyduje o skali świateł.</p><div class="secacts">${bar}</div>`,
+    link: `<fieldset><legend>Zaznacz powtórki refrenu</legend><div class="director-links">${st.sections.filter(s => s.kind === "drop").map(s =>
+      `<label><input type="checkbox" name="drops" value="${s.start_bar}" ${(st.reprise_links?.find(group => group.includes(start)) || [start]).includes(s.start_bar) ? "checked" : ""}> ${at0(s.start_bar)}</label>`).join("")}</div></fieldset><div class="secacts">${bar}</div>`,
+    listen: `<p>Krótki odsłuch wokół ${at0(start)} w symulatorze 3D.</p>`,
+  }[action];
+  if (action === "template-save") {
+    $("directorfields").innerHTML = `<p>Wskaż początek narastania, wejście i koniec odpowiedzi lamp.</p>
+      <label>Nazwa <input class="field" name="name" maxlength="80" autocomplete="off" required></label>${templateFields(section, false)}`;
+  } else if (action === "template-apply") {
+    $("directorfields").innerHTML = `<p>Program dopasuje klocki po obu stronach wejścia. Po przyjęciu możesz poprawić je na osi.</p>
+      <label>Szablon <select name="template" required disabled></select></label>${templateFields(section, true)}`;
+  } else $("directorfields").innerHTML = fields;
+  $("directorstatus").textContent = "";
+  $("directorpreview").hidden = ["pin", "template-save", "listen"].includes(action);
+  $("directorapply").hidden = action === "listen";
+  $("directorpreview").disabled = action === "template-apply";
+  $("directorremove").hidden = !pin;
+  $("directorapply").textContent = action === "pin" ? "Zapisz przypięcie" : action === "template-save" ? "Zapisz szablon" : "Przyjmij";
+  resetDirectorComparison();
+  $("director").showModal();
+  if (action === "template-apply") loadTemplates(director);
+  if (action === "listen") startDirectorMotion(start, true);
+}
+
+function resetDirectorComparison() {
+  if (!director) return;
+  director.request++;
+  director.comparison = null;
+  stopDirectorMotion();
+  $("directorbadge").hidden = true;
+  $("directorbefore").hidden = $("directorafter").hidden = true;
+  $("directorapply").disabled = !["pin", "template-save"].includes(director.action);
+  stillShown = "";
+  shown = null;
+  showStill();
+}
+
+function drawDirector(which) {
+  const picture = director?.comparison?.[which];
+  if (!picture || !st || director.path !== st.path) return;
+  director.which = which;
+  $("directorbefore").setAttribute("aria-pressed", String(which === "before"));
+  $("directorafter").setAttribute("aria-pressed", String(which === "after"));
+  $("directorbadge").hidden = false;
+  if (director.motion) directorPlayer.invalidate();
+  else paintDirector(picture, director.comparison.bar);
+}
+
+function paintDirector(picture, bar) {
+  $("directorbadge").textContent = director.action === "listen" ? `Wejście · ${at1(bar)}`
+    : `${director.which === "before" ? "Obecny pokaz" : "Nowy wariant"} · ${at1(bar)}`;
+  $("directorbadge").hidden = false;
+  showPreviewFrame(picture);
+}
+
+const directorPlayer = localPreview($("directoraudio"), {
+  frame: bar => {
+    if (!director?.motion || director.path !== st?.path) return null;
+    return director.action === "listen"
+      ? `/editor/playlist-review/frame?${new URLSearchParams({ path: director.path, version: "original", bar })}`
+      : `/editor/rezyseria/frame?${new URLSearchParams({ path: director.path, token: director.comparison.token, which: director.which, bar })}`;
+  },
+  draw: picture => { if (director?.motion) paintDirector(picture, picture.bar); },
+  failed: text => { $("directorplaystatus").textContent = text; },
+  blocked: () => live.onAir,
+  playing: on => {
+    $("directorplay").textContent = on ? "Wstrzymaj" : "Odtwórz fragment";
+    $("directorplay").setAttribute("aria-pressed", String(on));
+  },
+  position: seconds => { $("directortime").textContent = clock(seconds, true); },
+});
+
+function startDirectorMotion(anchor, autoplay = false) {
+  const start = Math.max(1, anchor - Math.min(8, 12 * st.bpm / 240));
+  const end = Math.min(st.bars + 1, anchor + Math.min(4, 6 * st.bpm / 240));
+  const from_s = Math.max(0, barToSec(start)), to_s = barToSec(end);
+  $("directormotion").hidden = false;
+  $("directorplaystatus").textContent = `${clock(from_s)}–${clock(to_s)}`;
+  director.clip = { start, end, from_s, to_s };
+  if (autoplay) toggleDirectorPlayback();
+}
+
+function offerDirectorWindows(anchors, selected) {
+  const distinct = [...new Set(anchors)];
+  $("directorwindowlabel").hidden = distinct.length < 2;
+  $("directorwindows").replaceChildren(...distinct.map(bar => new Option(at0(bar), String(bar), false, bar === selected)));
+}
+
+function toggleDirectorPlayback() {
+  if (!director?.clip) return;
+  if (!director.motion) {
+    director.motion = true;
+    beginSimulatorPreview();
+    directorPlayer.set(director.clip, `/editor/audio?${new URLSearchParams({ path: director.path })}`);
+  }
+  directorPlayer.toggle();
+}
+
+function stopDirectorMotion() {
+  $("directormotion").hidden = true;
+  if (!director?.motion) return;
+  director.motion = false;
+  directorPlayer.set(null);
+  endSimulatorPreview();
+}
+
+$("directorplay").onclick = toggleDirectorPlayback;
+$("directorwindows").onchange = e => {
+  const wasPlaying = !$("directoraudio").paused;
+  stopDirectorMotion();
+  startDirectorMotion(+e.target.value, wasPlaying);
+};
+
+async function directorCommand(action) {
+  const current = director, form = $("director").querySelector("form");
+  if (!current || current.path !== st?.path) return;
+  const times = new Map([...form.querySelectorAll("input.time")].map(field => [field.name, field]));
+  for (const field of times.values()) directorBar(field);
+  if (!form.reportValidity()) return;
+  const savingTemplate = current.action === "template-save";
+  if (savingTemplate && !form.elements.name.value.trim()) {
+    $("directorstatus").textContent = "Wpisz nazwę szablonu.";
+    form.elements.name.focus();
+    return;
+  }
+  const seq = ++current.request;
+  const formData = new FormData(form);
+  const body = { path: current.path, ...Object.fromEntries([...formData].map(([key, value]) =>
+    [key, ["group", "style", "template"].includes(key) ? value : key === "name" ? value.trim()
+      : times.has(key) ? directorBar(times.get(key)) : Number(value)])) };
+  if (current.action === "link") {
+    body.drops = formData.getAll("drops").map(Number);
+    if (body.drops.length < 2) { $("directorstatus").textContent = "Zaznacz co najmniej dwa dropy."; return; }
+  }
+  if (current.pin) body.was = current.pin;
+  if (current.oldStart !== null) body.old_start = current.oldStart;
+  if (current.action === "pin") body.remove = action === "remove";
+  else if (!savingTemplate) Object.assign(body, { action, token: current.comparison?.token });
+  const operation = { "template-save": "template/save", "template-apply": "template/apply" }[current.action] || current.action;
+  const endpoint = `/editor/rezyseria/${operation}`;
+  $("directorstatus").textContent = savingTemplate ? "Zapisuję szablon…" : "";
+  if (savingTemplate) $("directorapply").disabled = true;
+  const { data, error } = await ask(endpoint, body);
+  if (director !== current || current.request !== seq || current.path !== st?.path) return;
+  if (error) {
+    $("directorstatus").textContent = error;
+    if (savingTemplate) $("directorapply").disabled = false;
+    return;
+  }
+  if (data.pending) {
+    $("directorstatus").textContent = "Trwa analiza melodii. Kliknij „Porównaj” za chwilę.";
+    return;
+  }
+  if (action === "preview") {
+    current.comparison = data;
+    $("directorstatus").textContent = current.action === "template-apply"
+      ? [`Klocki gotowe do dodania: ${data.inserted}.`, data.skipped ? `Pominięto: ${data.skipped}.` : "",
+         data.missing ? `Brakujące fragmenty: ${data.missing}.` : "", "Porównaj obie wersje na scenie."].filter(Boolean).join(" ")
+      : data.groups
+      ? `Rozpoznano ${data.groups.map(g => g.occurrences.map(o => at0(o.start_bar)).join(" → ")).join(" · ")}. Klikaj „Obecny pokaz” i „Nowy wariant” albo zmień czas podglądu.`
+      : "Porównaj obie wersje na scenie.";
+    $("directorbefore").hidden = $("directorafter").hidden = false;
+    $("directorapply").disabled = false;
+    drawDirector("after");
+    const returns = data.groups?.flatMap(group => group.occurrences.map(part => part.start_bar)) || [];
+    const anchor = returns.length ? returns.find(start => start === current.anchor) ?? returns[0]
+      : current.previewMarker ?? (current.action === "variant" ? data.bar : current.anchor);
+    offerDirectorWindows(returns, anchor);
+    startDirectorMotion(anchor);
+    return;
+  }
+  $("director").close();
+  if (savingTemplate) return flash(`Zapisano szablon „${data.template.name}”.${data.skipped ? ` Pominięte klocki: ${data.skipped}.` : ""}`, false);
+  if (data.start !== undefined) secPick = data.start;
+  markSaved(); selected = null; stillShown = ""; load();
+}
+
+$("directorfields").oninput = event => {
+  const field = event.target;
+  if (field.classList.contains("time")) {
+    delete field.dataset.bar;
+    const bar = directorBar(field);
+    if (((director?.action === "drop" && field.name === "start") ||
+         (director?.action === "template-apply" && field.name === "drop")) && bar !== null) {
+      const preview = field.form.elements.bar;
+      const marker = director.action === "drop" ? Math.round(bar) : bar;
+      if (directorBar(preview) === director.previewMarker) setDirectorBar(preview, marker);
+      director.previewMarker = marker;
+    }
+  }
+  resetDirectorComparison();
+};
+$("directorpreview").onclick = () => directorCommand("preview");
+$("directorbefore").onclick = () => drawDirector("before");
+$("directorafter").onclick = () => drawDirector("after");
+$("directorapply").onclick = () => directorCommand("apply");
+$("directorremove").onclick = () => directorCommand("remove");
+$("directorclose").onclick = () => $("director").close();
+$("director").querySelector("form").onsubmit = event => {
+  event.preventDefault();
+  if (["pin", "template-save"].includes(director?.action)) $("directorapply").click();
+  else $("directorpreview").click();
+};
+$("director").addEventListener("close", () => {
+  if ($("director").open) return;
+  resetDirectorComparison();
+  director = null;
+});
+
 function pickSection(start) {
   stillAt = null;
   if (preset && !presetDirty()) preset = null;
@@ -1640,7 +2258,9 @@ function pickSection(start) {
   render();
 }
 function recordInSection(s) {
-  rec.punch = true; rec.from = s.start_bar; rec.to = s.end_bar; recOpen = true; selected = null;
+  rec.punch = rec.section = true; rec.from = s.start_bar; rec.to = s.end_bar; selected = null;
+  for (const l of recLanes()) armed.add(l.name);
+  newTake();
   render();
 }
 // The big REC: arms one lane of every group at once (heads, colours, accents), so the keys just work.
@@ -1654,10 +2274,12 @@ function renderRecBig() {
   b.disabled = !st;
   b.setAttribute("aria-pressed", String(on));
   b.classList.toggle("live", live);
-  b.title = on ? "Kliknij, żeby skończyć nagrywanie" : "Przygotowuje wszystkie ścieżki do nagrania: potem puść muzykę i stukaj w klawisze";
-  $("recbigtext").textContent = !on ? "" : live ? "nagrywasz, kliknij żeby skończyć"
-    : recordingNow() ? "stukaj w klawisze" : deskOn() ? "puść muzykę (spacja) i stukaj w klawisze"
-    : "zagraj ten utwór w VirtualDJ i stukaj w klawisze";
+  $("recbiglabel").textContent = live ? "Zakończ nagranie" : on ? "Czeka na muzykę" : "Nagrywaj światła";
+  const hint = !on ? "Podczas odtwarzania klawisze świateł zapiszą się na osi."
+    : live ? "Kliknij, żeby zakończyć." : recordingNow() ? "Naciśnij klawisz świateł."
+      : deskOn() ? "Włącz odtwarzanie." : "Włącz utwór w VirtualDJ.";
+  b.title = hint;
+  $("recbigtext").textContent = hint;
 }
 $("recbig").onclick = async () => {
   $("recbig").blur();   // so Space/Enter never toggles it while you play the keys
@@ -1665,7 +2287,7 @@ $("recbig").onclick = async () => {
   if (armed.size) return disarm();
   for (const l of recLanes()) armed.add(l.name);
   newTake();
-  recOpen = true; selected = null; secPick = null;
+  selected = null; secPick = null;
   render();
 };
 // One recording ("Cofnij całe nagranie"): from REC, or from pressing play, to the next of these.
@@ -1674,12 +2296,19 @@ function newTake() { takeId = String(Date.now()); }
 // Keys go to the recording one after another, each with the moment you pressed it, however long it waited.
 const recordings = inTurn();
 let recorded = false;                             // something was recorded since the last stop
+let refreshRecording;
+function refreshAfterRec() {
+  clearTimeout(refreshRecording);
+  refreshRecording = setTimeout(async () => { await recordings.idle(); load(); }, 120);
+}
 function sendRec(body) {
   const at = st.path, pressed = performance.now();
+  const media = deskHere() && !player.paused ? player.currentTime : undefined;
   recorded = true;
   return recordings(async () => {
     await flushNudge(); await changes.idle();
-    return post("/editor/rec", { path: at, ...body, latency_ms: body.latency_ms + Math.round(performance.now() - pressed) }, true);
+    return post("/editor/rec", { path: at, ...body, media,
+      latency_ms: body.latency_ms + (media === undefined ? Math.round(performance.now() - pressed) : 0) }, true);
   });
 }
 // Ends what is being recorded, here and in the program: otherwise the last block would go on to the end of the track.
@@ -1693,7 +2322,8 @@ async function endRecording() {
 }
 // REC off, whatever turned it off: the big button, closing the panel, picking something else.
 function disarm() {
-  recOpen = false;
+  if (rec.section) rec.punch = rec.section = false;    // "Nagraj w tej sekcji" was for that recording only
+  dropPreview();
   if (!armed.size) return Promise.resolve();
   armed.clear();
   return endRecording().then(load);
@@ -1702,11 +2332,11 @@ function toggleArm(name) {
   if (!armed.size) newTake();
   armed.has(name) ? armed.delete(name) : armed.add(name);
   if (!armed.size) endRecording().then(load);
-  if (armed.size) { recOpen = true; selected = null; }
+  if (armed.size) selected = null; else dropPreview();
   render();
 }
-async function undo() { if (await post("/editor/undo")) { selected = null; load(); } }   // block numbers may change
-async function redo() { if (await post("/editor/redo")) { selected = null; load(); } }
+async function undo() { dropPreview(); if (st?.recording.length || recorded) await endRecording(); if (await post("/editor/undo")) { selected = null; load(); } }   // block numbers may change
+async function redo() { dropPreview(); if (await post("/editor/redo")) { selected = null; load(); } }
 async function undoTake() {
   if (await post("/editor/undo", { take: true })) { selected = null; flash("Całe nagranie cofnięte. „Ponów” je przywraca.", false); load(); }
 }
@@ -1863,21 +2493,13 @@ function dragMany(e, item) {
 async function saveSections(list, message = "Automat przeliczony, twoje nagrania zostały.") {
   selected = null;                                 // block numbers change when the automation is worked out again
   const done = await post("/editor/sections", { sections: toPost(list) });
-  if (done) { secDraft = null; flash(message, false); }
+  if (done) flash(message, false);
   await load();
   return !!done;
 }
-function saveDraft() {
-  const l = [...secDraft].sort((a, b) => a.start_bar - b.start_bar);
-  const sections = l.map((s, i) => ({ kind: s.kind, start_bar: s.start_bar, end_bar: i + 1 < l.length ? l[i + 1].start_bar : st.bars + 1 }));
-  return saveSections(sections, "Sekcje zapisane, pokaz przeliczony. Twoje nagrania zostały.");
-}
-// Changes from the timeline wait while the parts panel holds unsaved changes (they would be lost).
-const draftOpen = () => { if (!secDraft) return false; flash("Najpierw zapisz albo porzuć zmiany sekcji w panelu po prawej."); return true; };
 function dragBoundary(e, i, body, edge) {
   if (e.button !== 0 || !st) return;
   e.preventDefault(); e.stopPropagation();
-  if (draftOpen()) return;
   dragging = true;
   const tiles = body.querySelectorAll(".tl-sec"), tip = $("tltip"), from = st.sections[i].start_bar;
   let list = st.sections, cancelled = false;
@@ -1904,12 +2526,13 @@ function dragBoundary(e, i, body, edge) {
 // Right click on a part: split here, merge with the next one, change its kind.
 function openSecMenu(e, i, bar) {
   closeSecMenu();
-  if (dragging || draftOpen()) return;
+  if (dragging) return;
   const s = st.sections[i], last = i === st.sections.length - 1, at = Math.round(bar);
   const m = document.createElement("div"); m.className = "secmenu"; m.id = "secmenu"; m.setAttribute("role", "menu");
   m.setAttribute("aria-label", `Część ${KIND[s.kind] || s.kind}`);
   m.innerHTML = `<button role="menuitem" data-a="split">Podziel tutaj (${at0(at)})</button>
     <button role="menuitem" data-a="merge" ${last ? "disabled" : ""}>Scal z następną${last ? " (to ostatnia)" : ""}</button>
+    <button role="menuitem" data-a="remove" ${st.sections.length > 1 ? "" : "disabled"}>Usuń sekcję</button>
     <small>Zmień na</small>
     ${Object.entries(KIND).map(([k, v]) => `<button role="menuitemradio" aria-checked="${k === s.kind}" data-k="${k}"><i style="--c:var(--sec-${k})"></i>${v}</button>`).join("")}`;
   document.body.append(m);
@@ -1922,6 +2545,7 @@ function openSecMenu(e, i, bar) {
     saveSections(out.sections);
   };
   m.querySelector("[data-a=merge]").onclick = () => { const out = mergeNext(st.sections, i); closeSecMenu(); if (out) saveSections(out); };
+  m.querySelector("[data-a=remove]").onclick = () => { const out = removeAt(st.sections, i); closeSecMenu(); if (out) saveSections(out); };
   for (const b of m.querySelectorAll("[data-k]")) b.onclick = () => {
     closeSecMenu();
     if (b.dataset.k !== s.kind) saveSections(setKind(st.sections, i, b.dataset.k));
@@ -2070,6 +2694,14 @@ function noteAudition(key, down) {
   if (down) auditioned[slot] = { label: k.label, group: k.group };
   else if (k.kind === "hold") delete auditioned[slot];
 }
+// A colour or a movement you tried stays on the stage over the show. It goes when you stop recording, take a block or
+// undo: otherwise nothing you change below it could be seen.
+function dropPreview() {
+  if (!Object.keys(auditioned).length) return;
+  auditioned = {};
+  audition(null);
+}
+$("chips").addEventListener("click", e => { if (e.target.closest("[data-unpreview]")) dropPreview(); });
 let pauseHintAt = 0;
 const hint = text => { if (Date.now() - pauseHintAt > 4000) { pauseHintAt = Date.now(); flash(text, false); } };
 function recBody(key, down, quiet = false, lane = null) {
@@ -2085,10 +2717,12 @@ const pressedKey = e => /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase(
 const typing = el => el.tagName === "SELECT" || el.tagName === "TEXTAREA" || el.isContentEditable
   || (el.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "range"].includes(el.type));
 addEventListener("keydown", async e => {
-  if ($("library").open || $("leave").open || $("secmenu")) return;   // typing in the library or the parts menu never plays keys
+  if (document.querySelector("dialog[open]") || $("secmenu")) return;
   if (e.key === "Escape") {
+    if (demo) return stopDemo();
     if (tool === "cut") return setTool("pick");
     if (selected !== null || stylePick !== null) { selected = null; stylePick = null; return render(); }
+    if (armed.size) { disarm(); render(); return flash("Nagrywanie wyłączone.", false); }
     if (deskHere()) {
       const cleared = audition(null); auditioned = {}; saveFaders();
       if (await cleared) flash("Klawisze zdjęte ze sceny: gra sam pokaz.", false); else flash("Brak połączenia z programem.");
@@ -2124,14 +2758,39 @@ addEventListener("keydown", async e => {
     return nudgeSelected(e.key === "ArrowLeft" ? -step : step);
   }
   if (!st || e.repeat || e.ctrlKey || e.metaKey || e.altKey || typing(document.activeElement)) return;
+  const pad = e.target.closest?.("[data-light-key]")?.dataset.lightKey;
+  if (pad && (e.key === " " || e.key === "Enter")) {
+    e.preventDefault();
+    if (!held.has(pad)) {
+      padKeys.set(e.code, pad);
+      pressLightKey(pad);
+    }
+    return;
+  }
   if (e.key === " " && deskOn()) { e.preventDefault(); document.activeElement?.blur?.(); return togglePlay(); }
   if (e.key === "[" || e.key === "]") { e.preventDefault(); return trimBlocks(e.key === "[" ? "start" : "end"); }
   if ((e.key === "Delete" || e.key === "Backspace") && selected !== null) { e.preventDefault(); return deleteSelected(); }
   if ((e.key === "Delete" || e.key === "Backspace") && styleBlock()) { e.preventDefault(); return deleteStyle(); }
   const key = pressedKey(e);
-  if (key === "m") fogOn();                       // real smoke at once; recorded too when "UV i dym" is armed
   if (!st.keys[key]) return;
   e.preventDefault();
+  pressLightKey(key);
+});
+addEventListener("keyup", e => {
+  const pad = padKeys.get(e.code);
+  if (padKeys.delete(e.code)) {
+    e.preventDefault();
+    return releaseLightKey(pad);
+  }
+  const key = pressedKey(e);
+  if ([...padPointers.values(), ...padKeys.values()].includes(key)) return;
+  releaseLightKey(key);
+});
+
+async function pressLightKey(key) {
+  if (!st?.keys[key] || held.has(key)) return;
+  const at = st.path, action = st.keys[key];
+  if (key === "m") fogOn();
   held.add(key); $("key-" + key)?.classList.add("on");
   const shown = key === "m" ? Promise.resolve(false) : audition(key, true);              // the stage first, without waiting for the recording
   const armedHere = st.lanes.some(l => l.group === st.keys[key].group && armed.has(l.name));
@@ -2139,25 +2798,51 @@ addEventListener("keydown", async e => {
     hint("Pauza: klawisze tylko podglądasz, nagrywa się przy graniu.");
   } else if (armedHere && deskHere() && live.bar < 1) {
     hint(`Przed ${at1(1)} nic się nie nagrywa: klawisze tylko podglądasz.`);
+  } else if (armedHere && rec.punch && !(live.bar >= rec.from && live.bar < rec.to)) {
+    hint(`Nagrywa się tylko fragment ${at0(rec.from)}–${at0(rec.to)}: tu klawisze tylko podglądasz.`);
   } else {
     const body = recBody(key, true, deskOn());     // in Edycja a key without REC is just a preview: no nagging
     if (body) {
       recHeld.set(key, body.lane);
-      if (await sendRec(body)) load();
+      if (await sendRec(body)) refreshAfterRec();
     }
   }
   // a latched key stays shown after a quick tap; a held one only while still held
-  if (await shown && (held.has(key) || st.keys[key].kind !== "hold")) noteAudition(key, true);
-});
-addEventListener("keyup", async e => {
-  const key = pressedKey(e);
-  if (key === "m") fogOff();
+  if (await shown && st?.path === at && (held.has(key) || action.kind !== "hold")) noteAudition(key, true);
+}
+async function releaseLightKey(key) {
   if (!held.has(key)) return;
+  if (key === "m") fogOff();
   held.delete(key); $("key-" + key)?.classList.remove("on");
-  if (key !== "m") { audition(key, false); noteAudition(key, false); }
   const lane = recHeld.get(key);
-  if (!recHeld.delete(key) || st.keys[key].kind !== "hold") return;
-  const body = recBody(key, false, true, lane); if (body && await sendRec(body)) load();
+  const recordedPress = recHeld.delete(key);
+  if (!st?.keys[key]) return;
+  if (key !== "m") { audition(key, false); noteAudition(key, false); }
+  if (!recordedPress || st.keys[key].kind !== "hold") return;
+  const body = recBody(key, false, true, lane); if (body && await sendRec(body)) refreshAfterRec();
+}
+
+// Keep capture on the stable inspector: the whole pad grid can be redrawn while the pointer is down.
+const padPointers = new Map(), padKeys = new Map(), pads = $("insp");
+pads.addEventListener("pointerdown", e => {
+  const key = e.target.closest("[data-light-key]")?.dataset.lightKey;
+  if (!key || e.button !== 0 || held.has(key)) return;
+  e.preventDefault();
+  pads.setPointerCapture(e.pointerId);
+  padPointers.set(e.pointerId, key);
+  pressLightKey(key);
+});
+for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) pads.addEventListener(event, e => {
+  const key = padPointers.get(e.pointerId);
+  if (!padPointers.delete(e.pointerId)) return;
+  releaseLightKey(key);
+});
+pads.addEventListener("click", e => {
+  const key = e.target.closest("[data-light-key]")?.dataset.lightKey;
+  if (!key || e.detail || held.has(key)) return;
+  // Assistive activation without a pointer event counts as a tap.
+  pressLightKey(key);
+  releaseLightKey(key);
 });
 // ---------------------------------------------------------------- smoke by hand: held, never recorded in a show
 // The same button as in Występ: the server ends it after its longest time and keeps the pause after it.
@@ -2236,15 +2921,14 @@ function nudgeSelected(delta) {
 }
 // Leaving the window while holding a key: let go of everything held (the server also caps held keys).
 async function releaseAll() {
-  for (const key of [...held]) {
-    held.delete(key); $("key-" + key)?.classList.remove("on");
-    if (st) { audition(key, false); noteAudition(key, false); }
-    const lane = recHeld.get(key);
-    if (recHeld.delete(key) && st && st.keys[key].kind === "hold") { const body = recBody(key, false, true, lane); if (body) await sendRec(body); }
-  }
+  for (const id of padPointers.keys()) if (pads.hasPointerCapture(id)) pads.releasePointerCapture(id);
+  padPointers.clear();
+  padKeys.clear();
+  await Promise.all([...held].map(releaseLightKey));
   if (st) load();
 }
 addEventListener("blur", releaseAll);
+addEventListener("blur", () => { if (dragging) dispatchEvent(new MouseEvent("mouseup", { button: 0 })); });   // let go on the other screen: the drag ends here
 document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") { fogOff(); releaseAll(); } });
 
 $("ppreview").onclick = async () => { if (await post("/editor/proposal/preview", { on: !st.previewing })) load(); };
@@ -2253,7 +2937,8 @@ $("preject").onclick = async () => { if (await post("/editor/proposal/reject")) 
 
 // ---------------------------------------------------------------- choosing a track: the VirtualDJ library
 const COLS = [["artist", "Wykonawca"], ["title", "Tytuł"], ["bpm", "BPM", "n"], ["key", "Ton."], ["length_s", "Czas", "n"],
-              ["play_count", "Grany", "n"], ["last_play", "Ostatnio", "n"], ["first_seen", "Dodany", "n"], ["show", "Pokaz"]];
+              ["play_count", "Grany", "n"], ["last_play", "Ostatnio", "n"], ["first_seen", "Dodany", "n"], ["show", "Pokaz"],
+              ["show_edited_at", "Edytowany pokaz", "n"]];
 const SHOW_PL = { nagrany: "nagrany", zapisany: "zapisany", wygenerowany: "wygenerowany", brak: "brak" };
 const lib = { data: null, at: 0, view: "all", list: null, listName: "", sort: ["artist", 1], rows: [], sel: 0 };
 let pickedMusic = "", scanningMusic, addingMusic = false;
@@ -2271,15 +2956,93 @@ async function loadLibrary() {
     return;
   }
   lib.data = data; lib.at = Date.now();
-  if ($("library").open) { renderLibNav(); renderLibRows(); renderMusic(); }
+  if ($("library").open) { renderLibNav(); renderLibRows(); renderMusic(); renderReviewEntry(); }
 }
+
+let lastReviewPlaylist, reviewStarting = false;
+function showPreviewFrame(data) {
+  scene?.apply(Uint8Array.from(atob(data.dmx), letter => letter.charCodeAt(0)), true);
+  scene?.home(data.home);
+  scene?.setLaserDark?.(data.laser_only === true);
+}
+function beginSimulatorPreview(label = "") {
+  playlistPreview = true;
+  player.pause();
+  if (label) $("reviewbadge").textContent = label;
+  $("reviewbadge").hidden = !label;
+  document.body.classList.add("playlist-preview");
+  scene?.setHaze(null);
+}
+function endSimulatorPreview() {
+  playlistPreview = false;
+  $("reviewbadge").hidden = true;
+  document.body.classList.remove("playlist-preview");
+  stillShown = "";
+  shown = null;
+  showStill();
+}
+const review = playlistReview({
+  ask,
+  applyFrame: showPreviewFrame,
+  beginPreview: () => {
+    beginSimulatorPreview("Podgląd 3D");
+    scene?.apply(new Uint8Array(512), true);
+    scene?.home(Object.fromEntries((rig?.home || []).map(lamp => [lamp.key, [0, 0, 0]])));
+  },
+  endPreview: endSimulatorPreview,
+  edit: async (target, window) => {
+    if (!await openTrack(target)) return;
+    if (window) {
+      seekBar(window.start);
+      setView(centred(window, st.bars));
+    }
+  },
+  onClose: name => {
+    lib.at = 0;
+    if (name) {
+      lastReviewPlaylist = name;
+      $("reviewreturn").hidden = false;
+    }
+    $("trackbtn").focus();
+    load();
+  },
+  blocked: () => live.onAir,
+});
+
+function renderReviewEntry() {
+  const playlist = lib.view === "playlist" && lib.listName;
+  $("reviewentry").hidden = !playlist;
+  $("reviewplaylist").textContent = playlist || "";
+}
+async function openPlaylistReview(name, resume = false) {
+  if (reviewStarting) return;
+  reviewStarting = true;
+  try {
+    if (demo) stopDemo();
+    if (st) {
+      await settle();
+      if (st?.recording.length || tapes.size()) return flash("Najpierw zakończ otwarte nagranie i zapisz zmiany.");
+      armed.clear();
+      rec.section = rec.punch = false;
+      renderRecBig();
+    }
+    if ($("library").open) closeLibrary();
+    await review.open(name, { resume });
+  } finally { reviewStarting = false; }
+}
+$("reviewstart").onclick = () => {
+  if (lib.view !== "playlist" || !lib.listName) return;
+  openPlaylistReview(lib.listName);
+};
+$("reviewreturn").onclick = () => { if (lastReviewPlaylist) openPlaylistReview(lastReviewPlaylist, true); };
+
 async function openLibrary() {
   if (!$("library").open) $("library").showModal();
   $("libq").focus();
   if (!lib.data || Date.now() - lib.at > 30000 || pickedMusic || lib.data.music?.scanning) {
     if (!lib.data) $("libfoot").textContent = "Wczytuję bibliotekę…";
     await loadLibrary();
-  } else { renderLibNav(); renderLibRows(); renderMusic(); }
+  } else { renderLibNav(); renderLibRows(); renderMusic(); renderReviewEntry(); }
 }
 function closeLibrary() { $("library").close(); $("trackbtn").focus(); }
 function renderMusic() {
@@ -2323,19 +3086,28 @@ async function addMusic(body) {
   await loadLibrary();
 }
 function renderLibNav() {
-  const d = lib.data, item = (view, label, extra = "", name = "") =>
+  const d = lib.data, day = n => esc(n.split("/").pop().split("-").reverse().join("."));
+  const recent = new Set(d.sessions.map(s => s.name)), older = d.history.filter(n => !recent.has(n));
+  const gone = d.tracks.filter(t => t.gone).length, wasOpen = $("libnav").querySelector("details")?.open;
+  const item = (view, label, extra = "", name = "") =>
     `<button data-view="${view}" data-name="${esc(name)}" aria-current="${lib.view === view && lib.listName === name}">${label}${extra}</button>`;
-  $("libnav").innerHTML = item("all", "Wszystkie", `<small>${d.tracks.length}</small>`) + item("added", "Ostatnio dodane")
+  $("libnav").innerHTML = item("all", "Wszystkie", `<small>${d.tracks.length - gone}</small>`) + item("added", "Ostatnio dodane")
     + item("played", "Ostatnio grane") + item("noshow", "Bez pokazu")
+    + (d.sessions.length ? `<h3>Ostatnie sesje</h3>` + (d.sessions.length > 1 ? item("recent", `${d.sessions.length} ostatnich razem`) : "")
+      + d.sessions.map(s => item("history", day(s.name), `<small>${s.paths.length}</small>`, s.name)).join("") : "")
     + (d.playlists.length ? `<h3>Playlisty</h3>` + d.playlists.map(n => item("playlist", esc(n), "", n)).join("") : "")
-    + (d.history.length ? `<h3>Historia</h3>` + d.history.map(n => item("history", esc(n.split("/").pop().split("-").reverse().join(".")), "", n)).join("") : "");
+    + (older.length ? `<details${wasOpen || older.includes(lib.listName) ? " open" : ""}><summary>Starsze sesje <small>${older.length}</small></summary>` + older.map(n => item("history", day(n), "", n)).join("") + `</details>` : "")
+    + (gone ? item("gone", "Bez pliku na dysku", `<small>${gone}</small>`) : "");
   for (const b of $("libnav").querySelectorAll("button")) b.onclick = () => pickView(b.dataset.view, b.dataset.name);
 }
 async function pickView(view, name = "") {
-  lib.view = view; lib.listName = name; lib.list = null; lib.sel = 0;
-  lib.sort = { added: ["first_seen", -1], played: ["last_play", -1], playlist: [null, 1], history: [null, 1] }[view] || ["artist", 1];
+  lib.view = view; lib.listName = name; lib.list = null; lib.sel = 0; lib.picked = false;
+  renderReviewEntry();
+  lib.sort = { added: ["first_seen", -1], played: ["last_play", -1], playlist: [null, 1], history: [null, 1], recent: [null, 1] }[view] || ["artist", 1];
+  if (view === "recent") lib.list = together(lib.data.sessions);
   if (view === "playlist" || view === "history") {
     const r = await fetch(`/editor/library/list?kind=${view}&name=${encodeURIComponent(name)}`).then(x => x.ok ? x.json() : null).catch(() => null);
+    if (lib.view !== view || lib.listName !== name) return;
     lib.list = r ? r.paths : [];
   }
   renderLibNav(); $("libtable").scrollTop = 0; renderLibRows();
@@ -2346,26 +3118,15 @@ function renderLibRows() {
   const view = lib.list ? "list" : lib.view;
   let rows = filterTracks(lib.data.tracks, { view, list: lib.list, q: $("libq").value });
   if (lib.sort[0]) rows = sortTracks(rows, lib.sort[0], lib.sort[1]);
+  if (!lib.picked) rows = bestFirst(rows, $("libq").value);        // until you choose a column yourself
   lib.rows = rows;
   $("libhead").innerHTML = COLS.map(([k, label, cls]) => `<th class="${cls || ""}" scope="col"${lib.sort[0] === k ? ` aria-sort="${lib.sort[1] > 0 ? "ascending" : "descending"}"` : ""}><button data-col="${k}">${label}${lib.sort[0] === k ? (lib.sort[1] > 0 ? " ▲" : " ▼") : ""}</button></th>`).join("");
   for (const b of $("libhead").querySelectorAll("button")) b.onclick = () => {
     const k = b.dataset.col, numeric = COLS.find(c => c[0] === k)[2];
-    lib.sort = [k, lib.sort[0] === k ? -lib.sort[1] : numeric ? -1 : 1]; $("libtable").scrollTop = 0; renderLibRows();
+    lib.sort = [k, lib.sort[0] === k ? -lib.sort[1] : numeric ? -1 : 1]; lib.picked = true; $("libtable").scrollTop = 0; renderLibRows();
   };
-  const shown = rows.slice(0, 400), here = st && st.path.toLowerCase();
-  $("librows").innerHTML = shown.map((t, i) => {
-    const off = t.missing || !t.has_grid;
-    const why = t.missing ? "nie ma go w bazie VirtualDJ" : !t.has_grid ? "nie ma siatki beatów: przeanalizuj go w VirtualDJ" : "";
-    return `<tr tabindex="-1" data-i="${i}" class="${off ? "dim" : ""}${t.path.toLowerCase() === here ? " here" : ""}" title="${esc(why || t.path)}">
-      <td>${esc(t.artist || "")}</td><td>${esc(t.title || "")}</td><td class="n">${t.bpm ?? "—"}</td><td>${esc(t.key || "")}</td>
-      <td class="n">${fmtLen(t.length_s)}</td><td class="n">${t.play_count ? t.play_count + "×" : "—"}</td>
-      <td class="n">${fmtDate(t.last_play)}</td><td class="n">${fmtDate(t.first_seen)}</td>
-      <td>${t.missing ? "—" : `<span class="st st-${t.show}"><i aria-hidden="true"></i>${SHOW_PL[t.show] || ""}</span>`}</td></tr>`;
-  }).join("");
-  for (const tr of $("librows").children) {
-    tr.onclick = () => selectRow(+tr.dataset.i, false);
-    tr.ondblclick = () => openRow(+tr.dataset.i);
-  }
+  $("librows").innerHTML = "";
+  moreRows();
   const q = $("libq").value.trim(), n = rows.length, few = n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14);
   $("libempty").hidden = n > 0;
   if (!n) {
@@ -2375,11 +3136,28 @@ function renderLibRows() {
       all.onclick = () => pickView("all"); $("libempty").append(all);
     }
   }
-  $("libfoot").textContent = `${n} ${n === 1 ? "utwór" : few ? "utwory" : "utworów"}${rows.length > 400 ? ", pokazuję 400 pierwszych: zawęź szukanie" : ""}. `
-    + "Dwuklik albo Enter otwiera utwór w Edycji. Strzałki wybierają.";
-  selectRow(Math.min(lib.sel, shown.length - 1), false);
+  const away = lib.data.away.map(p => p.slice(0, 2)).join(" i ");
+  $("libfoot").textContent = `${n} ${n === 1 ? "utwór" : few ? "utwory" : "utworów"}. `
+    + (away ? `Nie widzę bazy VirtualDJ na dysku ${away} Podłącz go, a utwory dojdą same.` : "Dwuklik albo Enter otwiera utwór w Edycji. Strzałki wybierają.");
+  selectRow(Math.min(lib.sel, n - 1), false);
+}
+/** Draws the next rows of the list: a long one grows as you scroll. */
+function moreRows() {
+  const from = $("librows").children.length, here = st && st.path.toLowerCase();
+  $("librows").insertAdjacentHTML("beforeend", lib.rows.slice(from, from + 300).map((t, k) => {
+    const i = from + k, off = t.missing || t.gone || !t.has_grid;
+    const why = t.missing ? "nie ma go w bazie VirtualDJ" : t.gone ? `nie ma pliku ${t.path}` : !t.has_grid ? "nie ma siatki beatów: przeanalizuj go w VirtualDJ" : "";
+    const edited = Number.isFinite(t.show_edited_at), editDate = edited ? new Date(t.show_edited_at * 1000) : null;
+    return `<tr tabindex="-1" data-i="${i}" class="${off ? "dim" : ""}${t.path.toLowerCase() === here ? " here" : ""}" title="${esc(why || t.path)}">
+      <td>${esc(t.artist || "")}</td><td>${esc(t.title || "")}</td><td class="n">${t.bpm ?? "—"}</td><td>${esc(t.key || "")}</td>
+      <td class="n">${fmtLen(t.length_s)}</td><td class="n">${t.play_count ? t.play_count + "×" : "—"}</td>
+      <td class="n">${fmtDate(t.last_play)}</td><td class="n">${fmtDate(t.first_seen)}</td>
+      <td>${t.missing ? "—" : `<span class="st st-${t.show}"><i aria-hidden="true"></i>${SHOW_PL[t.show] || ""}</span>`}</td>
+      <td class="n${edited ? "" : " missing-date"}"${edited ? ` title="${esc(editDate.toLocaleString("pl-PL"))}"` : ""}>${fmtEdited(t.show_edited_at)}</td></tr>`;
+  }).join(""));
 }
 function selectRow(i, focus = true) {
+  while (i >= $("librows").children.length && $("librows").children.length < lib.rows.length) moreRows();
   lib.sel = Math.max(0, Math.min(i, $("librows").children.length - 1));
   const rows = $("librows").children;
   for (const tr of rows) tr.classList.toggle("sel", +tr.dataset.i === lib.sel);
@@ -2393,8 +3171,9 @@ function openRow(i) {
   openTrack(t.path);
 }
 async function openTrack(p) {
-  if (st && p.toLowerCase() !== st.path.toLowerCase() && !await mayLeave()) return;
-  path = p; source = "desk"; load();
+  if (st && norm(p) !== norm(st.path) && !await mayLeave()) return false;
+  path = p; source = "desk"; await load();
+  return !!st && norm(st.path) === norm(p);
 }
 
 // ---------------------------------------------------------------- keep the changes?
@@ -2427,15 +3206,13 @@ async function mayLeave(stay = "Zostań w utworze") {
   try {
     await settle();
     if (tapes.size()) { flash("Ruch suwaków jeszcze niezapisany: program nie odpowiada."); return false; }
-    if (!st || (!st.changed && !secDraft)) return true;
-    const answer = await askKeep(bare(st.name), (st.changed ? `Ten pokaz jest zmieniany ${changedSince(st.changed)}. „Odrzuć” wraca do tego, co było przedtem.` : "")
-      + (secDraft ? " Są też niezapisane sekcje." : ""), stay);
+    if (!st || !st.changed) return true;
+    const answer = await askKeep(bare(st.name), (st.changed ? `Ten pokaz jest zmieniany ${changedSince(st.changed)}. „Odrzuć” wraca do tego, co było przedtem.` : ""), stay);
     if (answer === "keep") {
-      if (secDraft && !await saveDraft()) return false;
       return !!await post("/editor/keep");
     }
     if (answer !== "drop") return false;
-    secDraft = null; selected = null;
+    selected = null;
     if (st.changed && !await post("/editor/discard")) return false;
     await load();
     flash("Zmiany odrzucone, wrócił poprzedni pokaz. „Cofnij” je przywraca.", false);
@@ -2451,7 +3228,7 @@ for (const a of document.querySelectorAll('header a[href]:not([aria-selected="tr
 });
 // Closing the window: the browser asks in its own words; stay, and our question is there.
 addEventListener("beforeunload", e => {
-  if (going || !st || !(st.changed || secDraft || tapes.size())) return;
+  if (going || !st || !(st.changed || tapes.size())) return;
   e.preventDefault(); e.returnValue = "";
   setTimeout(() => mayLeave(), 300);
 });
@@ -2468,6 +3245,12 @@ async function askLeftovers() {
   await load();
 }
 $("trackbtn").onclick = openLibrary;
+$("libtable").addEventListener("scroll", () => {
+  const box = $("libtable");
+  if (box.scrollTop + box.clientHeight > box.scrollHeight - 1200 && $("librows").children.length < lib.rows.length) moreRows();
+}, { passive: true });
+$("librows").addEventListener("click", e => { const tr = e.target.closest("tr"); if (tr) selectRow(+tr.dataset.i, false); });
+$("librows").addEventListener("dblclick", e => { const tr = e.target.closest("tr"); if (tr) openRow(+tr.dataset.i); });
 $("libclose").onclick = closeLibrary;
 $("musicform").onsubmit = e => { e.preventDefault(); addMusic({ folder: $("musicfolder").value }); };
 $("musicpick").onclick = () => addMusic({ pick: true });
@@ -2487,12 +3270,106 @@ $("library").addEventListener("keydown", e => {
 
 // ---------------------------------------------------------------- 3D stage and live position
 let scene = null;
-const rig = await fetch("/live/rig.json").then(r => r.json()).catch(() => null);
-if (rig && typeof THREE !== "undefined") {
-  scene = createScene(rig, $("view"));
-  new ResizeObserver(() => scene.resize()).observe($("view"));
-  scene.resize();
-} else flash("Nie wczytała się scena 3D (brak połączenia albo internetu).");
+const rig = await fetch("/live/rig.json", { signal: AbortSignal.timeout(10000) }).then(r => r.ok ? r.json() : null).catch(() => null);
+try {
+  if (rig && typeof THREE !== "undefined") {
+    scene = createScene(rig, $("view"));
+    new ResizeObserver(() => scene.resize()).observe($("view"));
+    scene.resize();
+  }
+} catch (error) {
+  console.warn("Nie udało się uruchomić sceny 3D.", error);
+}
+if (!scene) flash("Nie wczytała się scena 3D. Edycja pokazu jest dostępna.");
+for (const b of document.querySelectorAll("[data-grade]")) b.onclick = () => {
+  scene?.setLook?.(b.dataset.grade);
+  for (const other of document.querySelectorAll("[data-grade]")) other.setAttribute("aria-pressed", String(other === b));
+};
+
+function startDemo() {
+  if (!scene || st || playlistPreview || live.onAir) return;
+  const audio = new Audio("/editor/demo-audio");
+  const current = demo = { audio, silentAt: null, next: 0 };
+  document.body.classList.add("demo");
+  $("showdemo").textContent = "Zakończ demo";
+  $("reviewbadge").textContent = "Wczytuję demo 3D…";
+  $("reviewbadge").hidden = false;
+  scene.apply(new Uint8Array(512), true);
+  scene.home({});
+  scene.setLaserDark?.(false);
+  scene.setHaze(.35);
+  audio.volume = .65;
+  const silent = () => {
+    if (demo !== current || current.silentAt !== null) return;
+    clearTimeout(current.wait);
+    current.silentAt = performance.now();
+    releaseDemoAudio(audio);
+    $("reviewbadge").textContent = "Demo 3D · bez dźwięku";
+  };
+  audio.addEventListener("playing", () => {
+    if (demo !== current || current.silentAt !== null) return;
+    clearTimeout(current.wait);
+    $("reviewbadge").textContent = "Demo 3D · dźwięk";
+  }, { once: true });
+  audio.addEventListener("error", silent, { once: true });
+  audio.addEventListener("ended", () => { if (demo === current) stopDemo(); }, { once: true });
+  current.wait = setTimeout(silent, 6000);
+  audio.play().catch(silent);
+}
+function releaseDemoAudio(audio) {
+  audio.pause();
+  if (!audio.hasAttribute("src")) return;
+  audio.removeAttribute("src");
+  audio.load();
+}
+function stopDemo() {
+  if (!demo) return;
+  const { audio, wait } = demo;
+  demo = null;
+  clearTimeout(wait);
+  releaseDemoAudio(audio);
+  document.body.classList.remove("demo");
+  if ($("showdemo")) $("showdemo").textContent = "Zobacz demo 3D";
+  $("reviewbadge").hidden = true;
+  scene?.setHaze(null);
+  shown = null;
+}
+addEventListener("pagehide", stopDemo);
+
+const DEMO_AUDIO_CUES = { build: 3, dark: 5.94, drop: 6.05, tail: 18.3, end: 20 };
+const DEMO_SILENT_CUES = { build: 4, dark: 7.7, drop: 8, tail: 10.8, end: 12 };
+function demoFrame(now) {
+  if (now < demo.next) return;
+  demo.next = now + 1000 / 30;
+  const silent = demo.silentAt !== null, cue = silent ? DEMO_SILENT_CUES : DEMO_AUDIO_CUES;
+  const t = silent ? (now - demo.silentAt) / 1000 : demo.audio.currentTime;
+  if (t >= cue.end) { stopDemo(); return; }
+  const dmx = new Uint8Array(512);
+  const write = (ch, key, value) => { if (ch[key]) dmx[ch[key] - 1] = Math.round(value); };
+  const building = t >= cue.build && t < cue.dark, dropped = t >= cue.drop;
+  const build = building ? (t - cue.build) / (cue.dark - cue.build) : 0;
+  const dark = t >= cue.dark && t < cue.drop;
+  const fade = dark ? 0 : t < cue.tail ? 1 : (cue.end - t) / (cue.end - cue.tail);
+  const hit = dropped ? Math.max(0, 1 - (t - cue.drop) / .25) : 0;
+  for (const [i, lamp] of rig.fixtures.entries()) {
+    const ch = lamp.channels;
+    const shade = .5 + .5 * Math.sin(t * (dropped ? 3.7 : 2) + i * .8);
+    const level = Math.min(1, (dropped ? .78 : .18 + .55 * build) * (.35 + .65 * shade) + hit * .72) * fade;
+    if (lamp.kind === "head") {
+      const pan = 29000 + Math.round(5000 * Math.sin(t * .7 + i)), tilt = 28000 + Math.round(2800 * Math.sin(t * .9 + i * .7));
+      write(ch, "dimmer", level * 255 * Math.min(1, Math.max(0, t - 1.8) / 1.5));
+      write(ch, "shutter", dark ? 0 : rig.calibration.head.shutter_open);
+      write(ch, "pan", pan >> 8); write(ch, "pan_fine", pan & 255); write(ch, "tilt", tilt >> 8); write(ch, "tilt_fine", tilt & 255);
+      write(ch, "color_wheel", rig.calibration.head.wheel[dropped ? "white" : (i % 2 ? "blue" : "magenta")] || 0);
+    } else if (lamp.kind === "par" || lamp.kind === "par_uv") {
+      write(ch, "intensity", level * 255); write(ch, "red", dropped ? 235 : 35 + 120 * shade);
+      write(ch, "green", dropped ? 125 + 105 * hit : 30 + 70 * (1 - shade)); write(ch, "blue", 255);
+    } else if (lamp.kind === "cob" && dropped) {
+      write(ch, "intensity", Math.min(255, level * 85 + hit * 150));
+    }
+  }
+  scene.apply(dmx);
+}
 for (const b of document.querySelectorAll(".ov-views [data-view]")) b.onclick = () => {
   if (!scene) return;
   scene.show(b.dataset.view);
@@ -2533,6 +3410,7 @@ function renderLive() {
   const chips = [];
   if (live.status) for (const [name, h] of Object.entries(live.status.holds || {}))
     if (h.on) chips.push(`<span class="chip hot"><i style="--c:var(--play)"></i>${HOLD_NAMES[name] || esc(name)}</span>`);
+  if (live.status?.quiet) chips.push(`<span class="chip hot" title="Włączone w Występie"><i style="--c:var(--play)"></i>cisza do dropu</span>`);
   if (viewBar) {
     const at = i => i.start <= viewBar && i.end > viewBar;
     const loop = !st.auto_mute && st.items.find(i => i.layer === "auto" && i.effect === "autoloop" && at(i));
@@ -2541,13 +3419,13 @@ function renderLive() {
       if (silenced(l)) continue;
       const it = st.items.find(i => i.lane === l.name && at(i) && i.end - i.start >= 0.6);
       if (!it) continue;
-      const sw = it.effect === "palette" && swatchOf(it.label);
+      const sw = it.effect === "palette" && (swatchOf(it.label) || it.swatch);
       chips.push(sw ? `<span class="chip"><span class="sw">${sw.map(c => `<s style="background:${esc(c)}"></s>`).join("")}</span>${esc(it.label)}</span>`
                     : `<span class="chip"><i style="--c:var(--${l.group})"></i>${l.group === "fade" || l.group === "lasers" || !GROUP_TITLE[l.group] ? "" : GROUP_TITLE[l.group] + ": "}${esc(it.label)}</span>`);
     }
   }
   if (deskHere()) for (const a of Object.values(auditioned))
-    chips.push(`<span class="chip hot"><i style="--c:var(--${a.group})"></i>Podgląd klawisza: ${esc(a.label)}</span>`);
+    chips.push(`<button class="chip hot" data-unpreview="" title="Zasłania pokaz. Kliknij, żeby zdjąć"><i style="--c:var(--${a.group})"></i>Podgląd klawisza: ${esc(a.label)} ×</button>`);
   const html = chips.join("");
   if ($("chips").innerHTML !== html) $("chips").innerHTML = html;
   // current section outline on the timeline
@@ -2572,7 +3450,7 @@ function syncPlayer() {
 // touch: you did something (play, pause, a jump, a click on the ruler). A paused Edycja holds the lights only
 // 20 s after your last move, so one left open never keeps them while you play in VirtualDJ.
 async function report(touch = false) {
-  if (!deskOn() || document.visibilityState !== "visible") return;
+  if (!deskOn() || playlistPreview || document.visibilityState !== "visible") return;
   await fetch("/editor/transport", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path: st.path, t: player.currentTime || 0, playing: !player.paused && !player.ended, touch }) }).catch(() => null);
 }
@@ -2649,8 +3527,15 @@ requestAnimationFrame(function loop() {
   if (lastMsg && lastMsg !== shown && !simulated) {
     fresh = true;
     const m = JSON.parse(lastMsg);
-    if (scene && m.dmx && !stillMode()) { stillShown = ""; const bin = atob(m.dmx), dmx = new Uint8Array(512); for (let i = 0; i < 512; i++) dmx[i] = bin.charCodeAt(i); scene.apply(dmx); scene.home(m.home); }
-    scene?.setHaze(m.haze ?? null);
+    if (director && director.path !== st?.path) $("director").close();
+    if (m.vdj_on_air && demo) stopDemo();
+    if (scene && m.dmx && !stillMode() && !director?.comparison && !playlistPreview && !demo) {
+      stillShown = "";
+      scene.apply(Uint8Array.from(atob(m.dmx), c => c.charCodeAt(0)));
+      scene.home(m.home);
+      scene.setLaserDark?.(m.visual?.laser_only === true);
+    }
+    if (!playlistPreview && !demo) scene?.setHaze(m.haze ?? null);
     if (!live.online) { live.online = true; renderHeader(); }
     const wasOnAir = live.onAir, hadDesk = !!live.desk;
     if (m.playing && !live.playing && !live.desk) newTake();        // VirtualDJ started playing
@@ -2671,6 +3556,9 @@ requestAnimationFrame(function loop() {
   }
   if (fresh || deskHere()) renderLive();
   if (fresh) renderFog();
+  review.tick();
+  if (director?.motion) directorPlayer.tick($("directorloop").checked);
+  if (demo) demoFrame(performance.now());
   tickFaders();
   scene?.render();
   requestAnimationFrame(loop);

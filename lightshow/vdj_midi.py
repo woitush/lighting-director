@@ -8,8 +8,15 @@ VirtualDJ 2021 sends, per deck, on the loopMIDI port:
   CC base+6..7  BPM × 100, 2 × 7 bits
   CC base+8     on/off only (VirtualDJ sends an LED cc as 0 or 127) — unused
   CC base+9     the channel fader, 0..127
+  CC base+A..F  optional EQ hi/mid/low, Color FX position, frequency low, kick stem (0..127)
   note base+0   playing, note base+1 audible (on air)
+  note base+2   optional: stems are ready at the current position
+  notes 0x40-0x4F  the controller's pads 1-8 and, with SHIFT, 9-16 (pad page vdj/Lightshow_pads.xml)
+  CC 0x31/0x32  optional: whether the deck's Color FX is enabled (deck 1/2)
+  CC 0x50..0x52 (deck 1), 0x60..0x62 (deck 2): optional frequency EQ and stem readiness
+  CC 0x70..0x7B  optional effective stem amounts, zero when that stem is explicitly muted
   SysEx F0 7D <deck> <120 ASCII chars> F7   file path
+  SysEx F0 7D <deck+16> <24 ASCII chars> F7  selected Color FX label
 with base 0x10 for deck 1 and 0x20 for deck 2, and CC 0x30 the crossfader (0 = deck 1's side, 127 = deck 2's).
 A fader VirtualDJ has not sent yet is unknown (None): it counts as open, the crossfader as centred.
 
@@ -32,6 +39,16 @@ from .settings import DATA
 
 BASES = {1: 0x10, 2: 0x20}
 CROSSFADER = 0x30
+FILTER_SWITCH = {0x31: 1, 0x32: 2}
+FILTER_LABEL_OFFSET = 0x10
+FILTER_LABEL_SIZE = 24           # maximum, in case VirtualDJ omits trailing display spaces
+MIXER_CONTROLS = ("eq_high", "eq_mid", "eq_low", "filter", "freq_low", "kick")
+EXTENDED_MIXER_BASES = {1: 0x50, 2: 0x60}
+EXTENDED_MIXER = ("freq_mid", "freq_high")
+STEM_CONTROLS = ("kick", "hihat", "bass", "instru", "vocal", "rhythm")
+EXTENDED_READY_OFFSET = len(EXTENDED_MIXER)
+EFFECTIVE_STEM_BASES = {1: 0x70, 2: 0x76}
+FREQUENCY_BANDS = ("low", "mid", "high")
 LOG_DIR = DATA / "dzienniki"
 
 
@@ -45,8 +62,70 @@ class Deck:
     audible: bool = False
     path: str | None = None
     fader: float | None = None       # the channel fader, 0..1; None: VirtualDJ has not said
+    mixer: dict[str, float] = field(default_factory=dict)  # absent controls keep older VirtualDJ mappings valid
+    stems_ready: bool | None = None
+    extended_stems_ready: bool | None = None
+    effective_stems: dict[str, float] = field(default_factory=dict)
+    filter_enabled: bool | None = None
+    filter_fx: str | None = None
     updated: float = 0.0
     time_at: float | None = None     # when time_ms last arrived
+
+
+def _gain(knob: float) -> float:
+    return max(0.0, min(1.0, 2.0 * knob))  # equal halves below/above unity; only attenuation changes the lights
+
+
+def frequency_gains(deck: Deck) -> dict[str, float]:
+    """Use only the explicit frequency links; a raw HI/MID/LOW knob may be mapped to stems."""
+    mixer = getattr(deck, "mixer", {})
+    return {band: _gain(mixer.get(f"freq_{band}", 0.5)) for band in FREQUENCY_BANDS}
+
+
+def frequency_controls_known(deck: Deck) -> bool:
+    """The older mapper had FreqLo only. A received FreqHi or FreqMid is unambiguous."""
+    mixer = getattr(deck, "mixer", {})
+    return "freq_high" in mixer or "freq_mid" in mixer
+
+
+def stem_availability(deck: Deck) -> dict[str, float]:
+    """Effective attenuation of confirmed components. Missing or unready telemetry stays unknown."""
+    extended = getattr(deck, "extended_stems_ready", None)
+    if extended is None:
+        kick = getattr(deck, "mixer", {}).get("kick")
+        return {"kick": _gain(kick)} if getattr(deck, "stems_ready", False) and kick is not None else {}
+    if not extended or not deck.path:
+        return {}
+    # These are deck controls. If VirtualDJ resets them at load it emits the changed amounts;
+    # it need not resend the identical values when the mixer keeps its settings on the new song.
+    return {name: _gain(amount) for name, amount in deck.effective_stems.items()}
+
+
+def beat_availability(deck: Deck) -> float | None:
+    """Rhythmic contribution is weaker on hats alone. Old Kick-only telemetry stays in the old mixer path."""
+    levels = stem_availability(deck)
+    if "kick" in levels and "hihat" in levels:
+        return max(levels["kick"], 0.6 * levels["hihat"])
+    return levels.get("rhythm")
+
+
+def stem_mix(deck: Deck) -> str | None:
+    """Classify what remains using measured components, without guessing from which pad was pressed."""
+    levels = stem_availability(deck)
+    if not all(name in levels for name in STEM_CONTROLS[:-1]):
+        return None
+    beat = max(levels["kick"], levels["hihat"]) > 0.05
+    instruments = max(levels["bass"], levels["instru"]) > 0.05
+    vocal = levels["vocal"] > 0.05
+    if beat:
+        return ("full" if vocal else "instrumental") if instruments else ("mixed" if vocal else "beat")
+    if instruments:
+        return "mixed" if vocal else "instru"
+    return "acap" if vocal else "silent"
+
+
+def _mixer_knob(value: int) -> float:
+    return 0.5 if value in (63, 64) else value / 127
 
 
 @dataclass
@@ -77,8 +156,32 @@ class DeckFeed:
         if kind == 0xB0 and data1 == CROSSFADER:
             self.crossfader = data2 / 127 if data2 not in (63, 64) else 0.5      # 0..127 has no exact centre
             return
+        if kind == 0xB0 and data1 in FILTER_SWITCH:
+            self.decks[FILTER_SWITCH[data1]].filter_enabled = data2 > 0
+            return
+        if kind == 0xB0 and data1 >= 0x70:
+            for number, base in EFFECTIVE_STEM_BASES.items():
+                if 0 <= data1 - base < len(STEM_CONTROLS):
+                    key, deck = STEM_CONTROLS[data1 - base], self.decks[number]
+                    deck.effective_stems[key] = _mixer_knob(data2)
+                    return
+        for number, base in EXTENDED_MIXER_BASES.items():
+            deck = self.decks[number]
+            offset = data1 - base
+            if kind == 0xB0 and 0 <= offset < len(EXTENDED_MIXER):
+                deck.mixer[EXTENDED_MIXER[offset]] = _mixer_knob(data2)
+                return
+            if kind == 0xB0 and offset == EXTENDED_READY_OFFSET:
+                deck.extended_stems_ready = data2 > 0
+                return
         for number, base in BASES.items():
             deck = self.decks[number]
+            if kind == 0xB0 and base + 10 <= data1 < base + 16:
+                deck.mixer[MIXER_CONTROLS[data1 - base - 10]] = _mixer_knob(data2)
+                return
+            if kind in (0x80, 0x90) and data1 == base + 2:
+                deck.stems_ready = kind == 0x90 and data2 > 0
+                return
             if kind == 0xB0 and base <= data1 < base + 10:
                 self.cc[data1] = data2
                 # VirtualDJ sends the highest part first, so a value is whole when its lowest part arrives
@@ -103,11 +206,13 @@ class DeckFeed:
                 deck.updated = t
 
     def sysex(self, data: bytes, t: float) -> None:
-        if len(data) < 5 or data[0] != 0xF0 or data[1] != 0x7D or data[2] not in self.decks:
+        if len(data) < 4 or data[0] != 0xF0 or data[1] != 0x7D or data[-1] != 0xF7:
             return
-        deck = self.decks[data[2]]
-        deck.path = data[3:-1].decode("ascii", "replace").rstrip() or None
-        deck.updated = t
+        if len(data) >= 5 and (deck := self.decks.get(data[2])):
+            deck.path = data[3:-1].decode("ascii", "replace").rstrip() or None
+            deck.updated = t
+        elif len(data) <= FILTER_LABEL_SIZE + 4 and (deck := self.decks.get(data[2] - FILTER_LABEL_OFFSET)):
+            deck.filter_fx = data[3:-1].decode("ascii", "replace").strip(" \x00")
 
 
 # ---------------------------------------------------------------- Windows MIDI input (winmm)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -106,19 +107,62 @@ def read_list(folder: Path, name: str) -> list[str]:
     """Track paths of one list. The name must be one of list_names(folder): nothing else is ever opened."""
     if name not in list_names(folder):
         raise ValueError(f"nie ma listy „{name}”")
+    return _paths(folder, name)
+
+
+def _paths(folder: Path, name: str) -> list[str]:
     text = (Path(folder) / f"{name}.m3u").read_text(encoding="utf-8-sig", errors="replace")
     # A path starts with a drive, a share or a slash; anything else is the rest of a #EXTVDJ tag broken over lines.
     return [line.strip() for line in text.splitlines() if _PATH.match(line.strip())]
 
 
+def last_sessions(folder: Path, count: int = 10) -> list[dict]:
+    """The newest History days on which something was played: [{"name", "paths"}], newest first."""
+    out = []
+    for name in list_names(folder, newest_first=True):
+        try:
+            paths = _paths(folder, name)
+        except OSError:                 # VirtualDJ moved it to a year folder just now
+            continue
+        if paths:
+            out.append({"name": name, "paths": paths})
+            if len(out) == count:
+                break
+    return out
+
+
+def gone():
+    """path -> is its file missing? Every folder is read once: asking about 2400 files one by one takes a second."""
+    folders: dict[str, set[str]] = {}
+
+    def check(path: str) -> bool:
+        folder, name = os.path.split(path.replace("/", "\\").lower())
+        if folder not in folders:
+            try:
+                folders[folder] = {n.lower() for n in os.listdir(folder)}
+            except OSError:                           # the folder or its whole disk is not there
+                folders[folder] = set()
+        return name not in folders[folder]
+    return check
+
+
 def show_status(path: str, shows_dir: Path, has_grid: bool) -> str:
     """nagrany: a saved show with your passes; zapisany: saved without passes; wygenerowany: none saved yet,
     but the program can make one (beat grid known); brak: it cannot."""
+    return show_info(path, shows_dir, has_grid)["show"]
+
+
+def show_info(path: str, shows_dir: Path, has_grid: bool) -> dict:
+    """Saved show's status and its last save time, separate from the music file and tags."""
     saved = Path(shows_dir) / f"{track_slug(path)}.json"
-    if saved.is_file():
-        try:
-            items = json.loads(saved.read_text(encoding="utf-8")).get("items", [])
-        except (OSError, ValueError):
-            items = []
-        return "nagrany" if any(i.get("layer") == "reczne" for i in items) else "zapisany"
-    return "wygenerowany" if has_grid else "brak"
+    try:
+        with saved.open(encoding="utf-8") as file:
+            edited = os.fstat(file.fileno()).st_mtime
+            try:
+                items = json.load(file).get("items", [])
+            except (OSError, ValueError, AttributeError):
+                items = []
+    except OSError:
+        return {"show": "wygenerowany" if has_grid else "brak", "show_edited_at": None}
+    return {"show": "nagrany" if any(i.get("layer") == "reczne" for i in items) else "zapisany",
+            "show_edited_at": edited}

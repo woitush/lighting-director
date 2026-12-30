@@ -5,7 +5,7 @@ import pytest
 from conftest import angle_deg, sub
 from lightshow.effects import EFFECTS, Ctx, FixtureState, HEADS
 from lightshow.rig import CONSOLE_Z
-from lightshow.moves import CYCLES, MOTIONS, PHASES, POSITIONS, SIZES, base_direction, move_direction
+from lightshow.moves import CYCLES, MOTIONS, PHASES, POSITIONS, SIZES, base_direction, check, move_direction, _opposite_pairs
 
 
 def spec(**kw):
@@ -15,8 +15,8 @@ def spec(**kw):
 
 
 def test_names_match_the_buttons():
-    assert POSITIONS == ("center", "dj", "crossed", "up", "down", "fan", "decenter", "left", "right")
-    assert MOTIONS == ("stop", "circle", "eight", "pan", "tilt", "wave")
+    assert POSITIONS == ("center", "dj", "crossed", "up", "down", "fan", "decenter", "left", "right", "cross_fan", "pillar_pairs")
+    assert MOTIONS == ("stop", "circle", "eight", "pan", "tilt", "wave", "stagger_sweep")
     assert CYCLES == (4, 2, 1, 0.5, 0.25)
     assert PHASES == ("together", "mirror", "alternate", "wave")
     assert SIZES == {"small": 10, "medium": 20, "large": 35}
@@ -71,6 +71,53 @@ def test_decenter_points_away_from_centre(rig):
         x, y, _ = rig.fixtures[head].pos
         d = base_direction(rig, "decenter", head)
         assert d[0] * (x - cx) + d[1] * (y - cy) > 0
+
+
+def test_cross_fan_has_two_crossings_at_different_depths_and_heights(rig):
+    room = rig.layout["room"]
+    zone = rig.layout["crowd_zone"]
+    crossings = []
+    for pair, height in zip(_opposite_pairs(rig), (0.73, 0.57)):
+        points = []
+        for head in pair:
+            point = rig.fixtures[head].pos
+            beam = base_direction(rig, "cross_fan", head)
+            travel = (room["ceiling_m"] * height - point[2]) / beam[2]
+            assert travel > 0
+            points.append(tuple(p + d * travel for p, d in zip(point, beam)))
+        assert points[0] == pytest.approx(points[1])
+        assert zone["x1"] < points[0][0] < zone["x2"]
+        crossings.append(points[0])
+    assert crossings[0][1] < crossings[1][1] and crossings[0][2] > crossings[1][2]
+
+
+def test_pillars_stand_nearly_vertical_over_distinct_inside_floor_points(rig):
+    room = rig.layout["room"]
+    points = []
+    for head in HEADS:
+        x, y, z = rig.fixtures[head].pos
+        dx, dy, dz = base_direction(rig, "pillar_pairs", head)
+        assert dz < -0.98
+        floor = x - dx * z / dz, y - dy * z / dz
+        assert 0.25 < floor[0] < room["width_m"] - 0.25
+        assert 0.25 < floor[1] < room["depth_m"] - 0.25
+        points.append(floor)
+    assert len(set(points)) == len(HEADS)
+
+
+def test_sweep_starts_the_back_pair_a_beat_later_without_a_jump(rig):
+    s = check(spec(position="cross_fan", motion="stagger_sweep"))
+    front, back = _opposite_pairs(rig)
+    for head in front:
+        origin = base_direction(rig, "cross_fan", head)
+        assert move_direction(rig, head, s, 0.0) == pytest.approx(origin)
+        assert angle_deg(move_direction(rig, head, s, 1.0), origin) > 12
+    for head in back:
+        origin = base_direction(rig, "cross_fan", head)
+        assert move_direction(rig, head, s, 1.0) == pytest.approx(origin)
+        assert angle_deg(move_direction(rig, head, s, 2.0), origin) > 12
+    for head in HEADS:
+        assert move_direction(rig, head, s, 0.0) == pytest.approx(move_direction(rig, head, s, 4.0))
 
 
 def test_motion_size_matches_angle(rig):

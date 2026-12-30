@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<page name="Lighting Director">
+	<pad1 name="BLACKOUT" color="color &apos;red&apos;" query="var &apos;$ld_pad1&apos; ? on : off">set &apos;$ld_pad1&apos; 1 while_pressed</pad1>
+	<pad2 name="CISZA DO DROPU" color="color &apos;violet&apos;" query="var &apos;$ld_pad2&apos; ? on : off">set &apos;$ld_pad2&apos; 1 while_pressed</pad2>
+	<pad3 name="STROBO" color="color &apos;white&apos;" query="var &apos;$ld_pad3&apos; ? on : off">set &apos;$ld_pad3&apos; 1 while_pressed</pad3>
+	<pad4 name="DYM" color="color &apos;lightgray&apos;" query="var &apos;$ld_pad4&apos; ? on : off">set &apos;$ld_pad4&apos; 1 while_pressed</pad4>
+	<pad5 name="LASER ZIELONY" color="color &apos;green&apos;" query="var &apos;$ld_pad5&apos; ? on : off">set &apos;$ld_pad5&apos; 1 while_pressed</pad5>
+	<pad6 name="LASER RGB" color="color &apos;cyan&apos;" query="var &apos;$ld_pad6&apos; ? on : off">set &apos;$ld_pad6&apos; 1 while_pressed</pad6>
+	<pad7 name="INNY LOOP" color="color &apos;blue&apos;" query="var &apos;$ld_pad7&apos; ? on : off">set &apos;$ld_pad7&apos; 1 while_pressed</pad7>
+	<pad8 name="PUSC WSZYSTKO" color="color &apos;yellow&apos;" query="var &apos;$ld_pad8&apos; ? on : off">set &apos;$ld_pad8&apos; 1 while_pressed</pad8>
+	<shift_pad1 name="WYCISZ PAR" color="color &apos;orange&apos;" query="var &apos;$ld_pad9&apos; ? on : off">set &apos;$ld_pad9&apos; 1 while_pressed</shift_pad1>
+	<shift_pad2 name="WYCISZ GLOWY" color="color &apos;orange&apos;" query="var &apos;$ld_pad10&apos; ? on : off">set &apos;$ld_pad10&apos; 1 while_pressed</shift_pad2>
+	<shift_pad3 name="WYCISZ COB" color="color &apos;orange&apos;" query="var &apos;$ld_pad11&apos; ? on : off">set &apos;$ld_pad11&apos; 1 while_pressed</shift_pad3>
+	<shift_pad4 name="WYCISZ LASERY" color="color &apos;orange&apos;" query="var &apos;$ld_pad12&apos; ? on : off">set &apos;$ld_pad12&apos; 1 while_pressed</shift_pad4>
+	<shift_pad5 name="WYCISZ DOM" color="color &apos;orange&apos;" query="var &apos;$ld_pad13&apos; ? on : off">set &apos;$ld_pad13&apos; 1 while_pressed</shift_pad5>
+	<shift_pad6 name="UV" color="color &apos;violet&apos;" query="var &apos;$ld_pad14&apos; ? on : off">set &apos;$ld_pad14&apos; 1 while_pressed</shift_pad6>
+	<shift_pad7 name="BLYSK" color="color &apos;white&apos;" query="var &apos;$ld_pad15&apos; ? on : off">set &apos;$ld_pad15&apos; 1 while_pressed</shift_pad7>
+	<shift_pad8 name="PUSC WSZYSTKO" color="color &apos;yellow&apos;" query="var &apos;$ld_pad16&apos; ? on : off">set &apos;$ld_pad16&apos; 1 while_pressed</shift_pad8>
+</page>

@@ -41,9 +41,11 @@ MOVE = Path(__file__).parent / "data" / "pokaz.json"          # a small show of 
 
 @pytest.fixture(autouse=True)
 def no_owner_files(tmp_path, monkeypatch):
-    """No test sees the fragments and the learned style of another one."""
-    from lightshow import fragments
+    """No test sees the fragments and the learned style of another one, nor looks after anyone's shows."""
+    from lightshow import fragments, moved
     monkeypatch.setattr(fragments, "FOLDER", tmp_path / "fragmenty")
+    real = moved.look_after
+    monkeypatch.setattr(moved, "look_after", lambda out, *rest, **more: [] if Path(out).resolve() == OUT.resolve() else real(out, *rest, **more))
 
 
 @pytest.fixture

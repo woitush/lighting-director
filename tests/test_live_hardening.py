@@ -156,3 +156,22 @@ def test_heads_target_does_not_break_show_blackout(live):
     op.set(heads="console")
     assert apply_operator(frame(rig, 0.0), op, rig, 0.0)["head_1"].intensity == 0.0
     assert apply_operator(frame(rig, 0.3), op, rig, 0.0)["head_1"].intensity >= 0.7
+
+
+def test_a_page_that_asks_for_all_its_files_at_once_gets_every_one(live):
+    """A browser opens a page of thirty files with many connections in one moment; none may be turned away."""
+    import socket
+    srv = make_live_server(live, host="127.0.0.1", port=0)          # nobody answers yet: they all have to wait in the queue
+    waiting = []
+    try:
+        for _ in range(40):
+            s = socket.socket()
+            s.settimeout(1.0)
+            waiting.append(s)
+            s.connect(srv.server_address)
+    finally:
+        for s in waiting:
+            s.close()
+        live.stop()
+        srv.server_close()
+    assert len(waiting) == 40

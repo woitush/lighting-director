@@ -158,6 +158,27 @@ def test_only_the_lamps_both_sides_agreed_on(ha, fake, rig):
     assert {body["entity_id"] for _, body in fake.colours()} == {"light.przyklad_podloga"}
 
 
+def test_heartbeat_can_add_a_returning_strip_and_blackout_uses_turn_off(ha, fake, rig):
+    a, b = ALL[:2]
+    fake.answers["start"] = [{"gotowe": True, "encje": [a]}]
+    one = ha()
+    play(one, frame(rig), 1.0)
+    one.start()
+    assert until(lambda: fake.colours(a))
+    assert not fake.colours(b)
+    fake.answers["sygnal"] = [{"trwa": True, "encje": [a, b]}]
+    assert until(lambda: fake.colours(b))
+    assert fake.colours(b)[-1][1]["hs_color"] == fake.colours(a)[-1][1]["hs_color"]
+    one.blackout(True)
+    assert until(lambda: any(name == "light/turn_off" and body["entity_id"] == [a, b]
+                             for _, name, body, *_ in fake.calls))
+    n = len(fake.colours(b))
+    one.blackout(False)
+    assert until(lambda: len(fake.colours(b)) > n)
+    fake.answers["sygnal"] = [{"trwa": True, "encje": [b]}]
+    assert until(lambda: one._allowed == [b] and one.shown[LAMPS[a]["home"]] == (0, 0, 0))
+
+
 def test_colour_and_brightness_follow_the_show_and_never_go_fully_dark(ha, fake, rig):
     one = ha()
     play(one, frame(rig), 6)

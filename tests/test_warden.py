@@ -58,8 +58,11 @@ def rises(frames, channel, at=128):
 
 
 def test_two_laser_blocks_side_by_side_are_not_eight_seconds_of_laser(live):
-    live.show = show(mine("laser", 1, 3, laser="laser_green"), mine("laser", 3, 5, laser="laser_green"))
+    beside = [Item("auto", "laser", a, a + 2, {"laser": "laser_green"}) for a in (1, 3)]
+    live.show = show(*beside)
     assert longest(play(live, 9), 160) <= 4.2
+    live.show = show(mine("laser", 1, 5, laser="laser_green"))                        # the owner's own is his
+    assert longest(play(live, 9), 160) > 7.8
 
 
 def test_smoke_from_the_panel_and_a_look_together_keep_the_limit(live):
@@ -107,7 +110,7 @@ def test_a_blackout_stops_the_smoke_too(live):
 def test_an_old_show_that_breaks_the_rules_is_played_without_what_breaks_them():
     rig = Rig.load()
     good = mine("hit", 5, 5.5, fixtures=["cob_1"])
-    bad = show(mine("strobe", 1, 3, fixtures=["cob_1"], hz=16), mine("laser", 1, 10, laser="laser_green"), mine("hit", 4, 5, fixtures=["laser_rgb"]),
+    bad = show(mine("strobe", 1, 3, fixtures=["cob_1"], hz=16), Item("auto", "laser", 1, 10, {"laser": "laser_green"}), mine("hit", 4, 5, fixtures=["laser_rgb"]),
                mine("fog", 10, 12, level=1.0), mine("fog", 12.5, 14, level=1.0), good)
     safe, left_out = made_safe(bad, rig)
     assert validate(safe, rig) == [] and good in safe.items and any(i.effect == "fog" for i in safe.items) and len(left_out) == 4

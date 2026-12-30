@@ -1,0 +1,17 @@
+.title-pulse {
+  display: inline-block;
+  width: .44em;
+  height: .44em;
+  margin-inline-end: .38em;
+  border-radius: 50%;
+  background: #adcbef;
+  vertical-align: .12em;
+  opacity: .58;
+}
+
+.title-pulse.beat { animation: title-pulse 220ms ease-out; }
+@keyframes title-pulse {
+  from { opacity: .9; transform: scale(1.28); }
+  to { opacity: .58; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) { .title-pulse.beat { animation: none; } }

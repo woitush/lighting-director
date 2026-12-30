@@ -24,7 +24,9 @@ from __future__ import annotations
 import math
 import unicodedata
 
-from .vdj_midi import Deck, DeckFeed
+from .pult import PAD_NOTE
+from .vdj_filter import filter_active
+from .vdj_midi import Deck, DeckFeed, beat_availability, frequency_controls_known, stem_availability, stem_mix
 
 PATH_CHARS = 120          # VirtualDJ sends at most this many characters of the path
 JUMP_S = 0.25
@@ -37,6 +39,9 @@ SWING_S = 0.3             # the shortest way from one show to the other (a slamm
 BLIND_S = 8.0             # the way over when VirtualDJ sends no faders
 QUIET_S = 1.0             # a playing deck that says nothing for this long is not mixed in
 CARRY_S = 3.0             # how long a deck's time runs on by itself between its reports
+RHYTHM_MODES = ("auto", "a", "b")
+RHYTHM_SHARE = 0.6        # a clear advantage, with a neutral band around the middle
+RHYTHM_FALLBACK_S = 0.3   # no beat grid: don't switch on a single transient control value
 
 
 def _norm(path: str) -> str:
@@ -105,6 +110,9 @@ class Follower:
         self._waiting: tuple | None = None                    # (deck, since, its phrase, its bar) before it takes over
         self._second = 0.0                                    # how much of deck 2 is seen, 0..1
         self._moved: float | None = None                      # when _second was last worked out; None: start afresh
+        self._rhythm_deck: int | None = None
+        self._rhythm_pending: tuple[int, str | None, str, int | None, float] | None = None
+        self._rhythm_follows_visual = True
 
     # ---- two decks at once
     def _listen(self, now: float) -> None:
@@ -193,6 +201,98 @@ class Follower:
         """The decks heard now."""
         return sorted(self._since)
 
+    def rhythm(self, now: float, mode: str = "auto") -> int | None:
+        """Choose which track's analysed accents may play, independently of the colour blend."""
+        available = [n for n in self._since if self.clocks[n].at is not None
+                     and now - self.clocks[n].heard <= QUIET_S and self.feed.loudness(n) >= 0.005]
+        visual = self.lead if self.lead in available else next(iter(available), None)
+        if self._rhythm_deck not in available or len(available) < 2:
+            self._rhythm_deck, self._rhythm_pending = visual, None
+            self._rhythm_follows_visual = True
+        if len(available) < 2:
+            return self._rhythm_deck
+
+        assert visual is not None
+        automatic = self._automatic_rhythm() if mode == "auto" else None
+        if mode == "auto" and automatic is None and self._rhythm_follows_visual:
+            # The normal show leader already hands over on a phrase or bar when both decks are heard.
+            self._rhythm_deck, self._rhythm_pending = visual, None
+            return self._rhythm_deck
+        goal = 1 if mode == "a" else 2 if mode == "b" else automatic or visual
+        follows_visual = mode == "auto" and automatic is None
+        if goal == self._rhythm_deck:
+            self._rhythm_pending = None
+            self._rhythm_follows_visual = follows_visual
+            return self._rhythm_deck
+
+        deck = self.feed.decks[goal]
+        seconds = self.clocks[goal].position(now, True)
+        bar = self.bar_of(deck.path, seconds) if self.bar_of else None
+        boundary = math.floor((bar - 1) * (1 if mode == "auto" else 4) + 1e-6) if bar is not None else None
+        target = (goal, deck.path, mode)
+        previous = self._rhythm_pending
+        if previous is None or previous[:3] != target:
+            self._rhythm_pending = (*target, boundary, now)
+        else:
+            crossed = boundary is not None and previous[3] is not None and boundary != previous[3]
+            unquantized = (boundary is None or previous[3] is None) and now - previous[4] >= RHYTHM_FALLBACK_S
+            if crossed or unquantized:
+                self._rhythm_deck, self._rhythm_pending = goal, None
+                self._rhythm_follows_visual = follows_visual
+        return self._rhythm_deck
+
+    def _automatic_rhythm(self) -> int | None:
+        first, second = self.feed.decks[1], self.feed.decks[2]
+        levels = [beat_availability(deck) for deck in (first, second)]
+        # If one deck explicitly lacks drums, let the other audible deck carry the anticipated rhythm
+        # even when its mapper is still initializing. Neither position nor light changes without the usual quantization.
+        if levels == [0.0, None]:
+            return 2
+        if levels == [None, 0.0]:
+            return 1
+        if None not in levels:
+            gains = levels
+            if all("freq_low" in deck.mixer for deck in (first, second)):
+                gains = [min(gain, 2 * deck.mixer["freq_low"]) for gain, deck in zip(gains, (first, second))]
+        else:
+            # Fall back to like-for-like legacy signals when either deck lacks an extended beat picture.
+            gains = [1.0, 1.0]
+            for name in ("freq_low", "kick"):
+                known = [stem_availability(deck).get("kick") if name == "kick" else
+                         min(1.0, 2 * deck.mixer[name]) if name in deck.mixer else None for deck in (first, second)]
+                if None not in known:
+                    gains = [min(gain, value) for gain, value in zip(gains, known)]
+        if gains[0] == gains[1] == 1.0:
+            return None
+        a = self.feed.loudness(1) * gains[0]
+        b = self.feed.loudness(2) * gains[1]
+        if a + b < 0.01:
+            return self._rhythm_deck
+        portion = b / (a + b)
+        if portion > RHYTHM_SHARE:
+            return 2
+        if portion < 1.0 - RHYTHM_SHARE:
+            return 1
+        return self._rhythm_deck
+
+    def rhythm_status(self, mode: str = "auto") -> dict:
+        def telemetry(deck):
+            data = dict(deck.mixer)
+            ready = deck.stems_ready if deck.extended_stems_ready is None else deck.extended_stems_ready
+            if ready is not None:
+                data["stems_ready"] = ready
+            if deck.filter_fx is not None or deck.filter_enabled is not None:
+                data.update(filter_fx=deck.filter_fx, filter_enabled=deck.filter_enabled, filter_confirmed=filter_active(deck))
+            if frequency_controls_known(deck):
+                data["frequency_confirmed"] = True
+            if deck.extended_stems_ready is not None:
+                data.update(stem_levels=stem_availability(deck), stem_mix=stem_mix(deck))
+            return data
+
+        return {"mode": mode, "deck": self._rhythm_deck,
+                "pending": self._rhythm_pending[0] if self._rhythm_pending else None,
+                "telemetry": {str(n): telemetry(deck) for n, deck in self.feed.decks.items()}}
+
     def _deck(self) -> Deck | None:
         if self.lead is not None:
             return self.feed.decks[self.lead]
@@ -269,6 +369,9 @@ def connect(live, follower: Follower):
             live.transport.set(result[0], result[1], t)
 
     def on_short(status: int, data1: int, data2: int, t: float) -> None:
+        if status in (0x80, 0x90) and PAD_NOTE <= data1 < PAD_NOTE + len(live.pads):
+            live.pad(data1 - PAD_NOTE + 1, status == 0x90 and data2 > 0, t)
+            return
         with live.lock:
             follower.feed.short(status, data1, data2, t)
             apply(t)

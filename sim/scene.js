@@ -12,6 +12,9 @@ import { decode, headDirection, headOf } from "./decode.js";
 import { AIR, beamIn, turn } from "./ruch.js";
 import { roomHit } from "./roomhit.js";
 import { furnish } from "./pokoj.js";
+import { oakTextures } from "./oak.js";
+import { floorGlints } from "./floor-glints.js";
+import { floorReflection } from "./floor-reflection.js";
 import { lampModels } from "./lampy.js";
 
 const UV_RGB = [0.35, 0.08, 0.95];
@@ -42,9 +45,50 @@ const LASER_AT = {
   rgb: { figure: [[[0, 1], [0.8, 0], [0, -1], [-0.8, 0], [0, 1]]], half: 0.2, z: 2.3, turn: 0, colours: [[1, 0.02, 0.06], [0.06, 1, 0.1], [0.1, 0.2, 1]], measured: false },
 };
 const SLOW_MS = 19, WATCH_FRAMES = 90;      // a run of frames slower than this steps the quality down
+const GOBO = { open: 0, dots: 1, rings: 2, split: 3 };
+const LASER_SHAPES = {
+  star: [star, [[-0.24, 0], [0.24, 0]], [[0, -0.24], [0, 0.24]]],
+  diamond: [[[0, 1], [0.8, 0], [0, -1], [-0.8, 0], [0, 1]]],
+  fan: [[[-1, -0.3], [0, 0.7], [1, -0.3]], [[-0.66, -0.5], [0, 0.7], [0.66, -0.5]], [[0, -0.7], [0, 0.7]]],
+  line: [[[-1, 0], [1, 0]]],
+};
+const LASER_SHAPE_NAMES = { gwiazda: "star", romb: "diamond", wachlarz: "fan", linia: "line" };
+
+export function goboFor(head, value) {
+  if (!Number.isInteger(value)) return "open";
+  return Object.keys(GOBO).find(name => Number.isInteger(head?.gobos?.[name]) && head.gobos[name] === value) ?? "open";
+}
+
+export function showingLaser(presets, dmx, start) {
+  // The simulator can distinguish saved patterns by their complete output. It does not interpret unfamiliar channels.
+  const matches = off => presets.find(preset => {
+    const channels = Object.entries(preset.channels || {});
+    const shutter = Number(preset.off_channel);
+    return channels.some(([, value]) => Number(value) > 0) && (!off || Number(preset.channels[shutter]) > 0) && channels.every(([channel, value]) =>
+      dmx[start + Number(channel) - 2] === (off && Number(channel) === shutter ? 0 : Number(value)));
+  });
+  const preset = matches(false);
+  return preset ? { preset, on: true } : { preset: matches(true), on: false };
+}
+
+export function laserPreviewShape(preset) {
+  if (Object.hasOwn(LASER_SHAPES, preset?.preview?.shape)) return preset.preview.shape;
+  for (const word of (preset?.name || "").toLowerCase().split(/[^\p{L}]+/u)) {
+    if (Object.hasOwn(LASER_SHAPES, word)) return word;
+    if (Object.hasOwn(LASER_SHAPE_NAMES, word)) return LASER_SHAPE_NAMES[word];
+  }
+  return "default";
+}
 
 const QUAD_VS = "varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}";
 const IGN = "float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715))));}";
+const GOBO_MASK = `float goboMask(vec2 p,float g,float soft){
+  if(g>2.5)return smoothstep(0.105-soft,0.145+soft,abs(p.x));
+  if(g>1.5){float r=length(p);return max(1.0-smoothstep(0.055,0.092+soft,abs(r-0.29)),1.0-smoothstep(0.055,0.092+soft,abs(r-0.72)));}
+  if(g>0.5){vec2 q=vec2(abs(p.x),p.y);float d=min(length(q-vec2(0.37,0.25)),min(length(p-vec2(0.0,-0.43)),length(p-vec2(0.0,0.58))));
+    return 1.0-smoothstep(0.13,0.17+soft,d);}
+  return 1.0;
+}`;
 
 // Haze lit by one lamp. The mesh only marks the pixels the cone can cover; the light along the eye's ray through
 // the cone is added up here, up to the first wall or object (scene depth).
@@ -54,11 +98,12 @@ const VOL_VS = `uniform vec3 A;uniform vec3 U;uniform vec3 X;uniform vec3 Y;unif
     gl_Position=projectionMatrix*viewMatrix*vec4(vw,1.0);}`;
 const VOL_FS = `#include <packing>
   uniform sampler2D tDepth;uniform sampler2D tNoise;uniform vec2 res;uniform float near;uniform float far;uniform vec3 fwd;
-  uniform vec3 A;uniform vec3 U;uniform vec3 col;uniform float r0;uniform float slope;uniform float L;uniform float fall;
-  uniform float edge;uniform float haze;uniform float T;uniform float steps;uniform float seed;
-  uniform sampler2D tShade;uniform mat4 shadeM;uniform float shaded;
+  uniform vec3 A;uniform vec3 U;uniform vec3 X;uniform vec3 Y;uniform vec3 col;uniform float r0;uniform float slope;uniform float L;uniform float fall;
+  uniform float edge;uniform float haze;uniform float T;uniform float steps;uniform float seed;uniform float scatter;
+  uniform sampler2D tShade;uniform mat4 shadeM;uniform float shaded;uniform float gobo;
   varying vec3 vw;
   ${IGN}
+  ${GOBO_MASK}
   void main(){
     vec3 o=cameraPosition;vec3 d=normalize(vw-o);
     float zv=-perspectiveDepthToViewZ(texture2D(tDepth,gl_FragCoord.xy/res).x,near,far);
@@ -78,12 +123,32 @@ const VOL_FS = `#include <packing>
       vec3 p=o+d*(t0+(float(i)+j)*dt);vec3 q=p-ap;float h=dot(q,U);float x=length(q-U*h)/(slope*h);
       if(shaded>0.5){vec4 q4=shadeM*vec4(p,1.0);vec3 m=q4.xyz/q4.w;                 // furniture cuts the beam
         if(m.x>0.0&&m.x<1.0&&m.y>0.0&&m.y<1.0&&unpackRGBAToDepth(texture2D(tShade,m.xy))<m.z-0.0008)continue;}
-      float prof=(1.0-smoothstep(edge,1.0,x))*(0.4+0.6*exp(-3.0*x*x));
+      float prof=(1.0-smoothstep(edge,1.0,x))*(0.36+0.64*exp(-3.2*x*x));
+      if(gobo>0.5)prof*=goboMask(vec2(dot(q,X),dot(q,Y))/(slope*h),gobo,0.028+0.025*h/L);
       float n=texture2D(tNoise,p.xz*0.19+vec2(p.y*0.13+T*0.011,T*0.007-p.y*0.21)).r;
       n=0.6*n+0.4*texture2D(tNoise,p.zy*0.47+vec2(T*0.017-p.x*0.3,p.x*0.11)).r;
       sum+=prof*pow(h0/h,fall)*mix(1.0,smoothstep(0.18,0.85,n)*1.75,0.4+0.5*haze);}
-    float mu=dot(-d,U);float ph=pow(1.0625/(1.0625-0.5*mu),1.5);      // haze throws more light forwards
+    float mu=dot(-d,U);
+    float ph=pow((1.0+scatter*scatter)/(1.0+scatter*scatter-2.0*scatter*mu),1.5);
     gl_FragColor=vec4(col*(sum*dt*ph),1.0);}`;
+
+const GOBO_VS = `varying vec3 world;
+  void main(){vec4 p=modelMatrix*vec4(position,1.0);world=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}`;
+const GOBO_FS = `#include <packing>
+  varying vec3 world;uniform vec3 A;uniform vec3 U;uniform vec3 X;uniform vec3 Y;uniform vec3 color;
+  uniform vec3 bounds;uniform float r0;uniform float slope;uniform float gobo;uniform float power;uniform float focus;
+  uniform sampler2D tShade;uniform mat4 shadeM;uniform float shaded;
+  ${GOBO_MASK}
+  void main(){
+    if(abs(world.x)>bounds.x||abs(world.z)>bounds.z||world.y<0.0||world.y>bounds.y)discard;
+    if(shaded>0.5){vec4 clip=shadeM*vec4(world,1.0);vec3 q=clip.xyz/clip.w;
+      if(q.x>0.0&&q.x<1.0&&q.y>0.0&&q.y<1.0&&unpackRGBAToDepth(texture2D(tShade,q.xy))<q.z-0.002)discard;}
+    vec3 v=world-A;float h=max(0.01,dot(v,U));
+    vec2 p=vec2(dot(v,X),dot(v,Y))/max(0.001,r0+slope*h);
+    float r=length(p), edge=(1.0-smoothstep(0.83,1.0,r))*(0.78+0.22*exp(-2.0*r*r));
+    float distanceFalloff=clamp(focus*focus/max(0.12,h*h),0.50,1.7);
+    gl_FragColor=vec4(color*(power*edge*distanceFalloff*goboMask(p,gobo,0.012+0.018*h)),1.0);
+  }`;
 
 // A laser line: a ribbon that always faces the eye, never thinner than a pixel and a half.
 const LASER_VS = `attribute vec3 other;attribute vec2 side;attribute float power;attribute vec3 tint;varying vec3 vc;uniform float px;uniform float width;
@@ -125,6 +190,7 @@ const UP_FS = `uniform sampler2D t;uniform sampler2D add;uniform vec2 px;varying
 const FINAL_FS = `#include <packing>
   uniform sampler2D tScene;uniform sampler2D tVol;uniform sampler2D tBloom;uniform sampler2D tDepth;
   uniform vec3 air;uniform float glow;uniform float exposure;uniform float near;uniform float far;uniform float seed;
+  uniform float floorLook;
   varying vec2 vUv;
   ${IGN}
   vec3 tone(vec3 c){float m=max(c.r,max(c.g,c.b));if(m<=1e-5)return vec3(0.0);
@@ -136,7 +202,14 @@ const FINAL_FS = `#include <packing>
     c+=air*(1.0-exp(-0.2*z));                              // the whole room's haze glows a little
     c+=texture2D(tBloom,vUv).rgb*glow;
     c=tone(c*exposure);
-    vec2 v=vUv-0.5;c*=1.0-0.38*dot(v,v);
+    if(floorLook>0.5){
+      float m=max(c.r,max(c.g,c.b)), l=dot(c,vec3(0.2126,0.7152,0.0722));
+      float mids=smoothstep(0.07,0.42,l), bright=smoothstep(0.35,0.9,m);
+      c=max(vec3(0.0),mix(vec3(l),c,mix(0.87,1.10,mids)));
+      c*=mix(0.84,1.07,smoothstep(0.025,0.56,m));
+      c*=mix(vec3(0.93,0.98,1.08),vec3(1.055,1.01,0.94),bright);
+    }
+    vec2 v=vUv-0.5;c*=1.0-mix(0.38,0.53,floorLook)*dot(v,v);
     c=mix(c*12.92,1.055*pow(c,vec3(1.0/2.4))-0.055,step(0.0031308,c));
     gl_FragColor=vec4(c+(ign(gl_FragCoord.xy+seed)-0.5)/255.0,1.0);}`;
 
@@ -190,6 +263,7 @@ export const viewsOf = ({ width_m: W, depth_m: D, ceiling_m: H }) => ({
   wide: { from: [W - 0.3, D * 0.5, 1.75], at: [W * 0.25, D * 0.5, 1.2], fov: 76 },
   dj: { from: [0.75, D * 0.2, 1.65], at: [W * 0.78, D * 0.68, 1.25] },
   top: { from: [W - 0.6, D - 0.15, H - 0.15], at: [W * 0.42, D * 0.4, 0] },
+  floor: { from: [W * 0.78, D * 0.86, Math.min(1.15, H * 0.5)], at: [W * 0.25, D * 0.42, H * 0.56], fov: 66 },
   heads: { from: [W * 0.7, D * 0.4, 0.9], at: [0, D * 0.5, 2.1] },
   out: { from: [W * 0.6, D + 3.0, H + 1.5], at: [W * 0.5, D * 0.4, 0.95] },      // a doll's house: the near wall is not there
 });
@@ -204,12 +278,12 @@ export function createScene(rig, view, first = "all") {      // first: the view 
   view.appendChild(R.domElement);
   const S = new THREE.Scene(); S.background = new THREE.Color(0x000000);
   const SV = new THREE.Scene();                    // the lit haze, drawn on its own at part size
-  const views = viewsOf(room), start = views[first];
+  const views = viewsOf(room), start = views[first] || views.all;
   const C = new THREE.PerspectiveCamera(start.fov || 64, 1, 0.05, 50);
   C.position.copy(P(...start.from));
   const O = new THREE.OrbitControls(C, R.domElement);
   O.target.copy(P(...start.at)); O.enableDamping = true; O.maxDistance = 14; O.update();
-  const GLOW = 1;                                   // layer of things made of light: they never stop a beam
+  const GLOW = 1, LASERS = 2;                       // draw these after the depth pass; they never stop another beam
   const noise = noiseTexture();
 
   // ---- the room -------------------------------------------------------------------------------------------
@@ -220,36 +294,17 @@ export function createScene(rig, view, first = "all") {      // first: the view 
   // instead of one each, and the scene opens in half the time.
   const dot = canvasTexture([1, 1], (g) => { g.fillStyle = "#fff"; g.fillRect(0, 0, 1, 1); });
   const std = (o) => new THREE.MeshStandardMaterial({ map: dot, emissiveMap: dot, ...o });
-  // Light oak laminate: boards 19 cm wide running along wall A, joints staggered, quiet grain, thin seams.
-  const floorMap = canvasTexture([2048, 1024], (g, w, h) => {
-    const rows = 10, rh = h / rows; let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < rows; i++) {
-      const shift = rnd() * w;                      // three boards a row; the picture repeats cleanly
-      for (let n = 0; n < 3; n++) {
-        const len = w / 3, v = 0.9 + rnd() * 0.14, warm = rnd() * 8, marks = [];
-        for (let k = 0; k < 46; k++) marks.push([rnd() * rh, 0.6 + rnd() * 1.8, rnd() < 0.62, 0.02 + rnd() * 0.055, rnd() * len, len * (0.2 + rnd() * 0.8)]);
-        const knot = rnd() < 0.35 ? [rnd() * len, rh * (0.25 + rnd() * 0.5), 3 + rnd() * 5] : null;
-        for (const x of [shift + n * len, shift + n * len - w]) {
-          g.save(); g.beginPath(); g.rect(x, i * rh, len, rh); g.clip();
-          g.fillStyle = `rgb(${(184 + warm) * v | 0},${155 * v | 0},${(130 - warm) * v | 0})`; g.fillRect(x, i * rh, len, rh);
-          for (const [y, thick, dark, a, from, long] of marks) { g.fillStyle = `rgba(${dark ? "96,62,34" : "255,236,205"},${a})`; g.beginPath(); g.ellipse(x + from, i * rh + y, long / 2, thick, 0, 0, 7); g.fill(); }
-          if (knot) for (let r = 3; r > 0; r--) { g.fillStyle = "rgba(92,56,30,0.16)"; g.beginPath(); g.ellipse(x + knot[0], i * rh + knot[1], knot[2] * r * 1.7, knot[2] * r * 0.5, 0, 0, 7); g.fill(); }
-          g.fillStyle = "rgba(60,38,20,0.42)"; g.fillRect(x, i * rh, 2, rh); g.restore();
-        }
-      }
-      g.fillStyle = "rgba(60,38,20,0.42)"; g.fillRect(0, i * rh, w, 1.6);
-    }
-  });
-  floorMap.wrapS = floorMap.wrapT = THREE.RepeatWrapping; floorMap.repeat.set(W / 4.2, D / 1.9); floorMap.anisotropy = 8;
   // Walls and ceiling: light, plain paint with a fine grain that only low light shows. No picture on them: any
   // picture stretched over a whole wall reads as dirt.
   const grain = plasterTexture(), painted = (w, h, bumpScale, o) => { const t = grain.clone(); t.needsUpdate = true; t.repeat.set(w / 0.9, h / 0.9); return std({ ...o, bumpMap: t, bumpScale }); };
   const wall = { color: 0xb4b4b3, roughness: 0.9 };
   const wallM = painted(W, H, 0.0016, wall), sideM = painted(D, H, 0.0016, wall);
   const ceilM = painted(W, D, 0.0034, { color: 0xb8b7b5, roughness: 0.78 });
-  const floorM = std({ map: floorMap, roughness: 0.46, metalness: 0.0 });
+  const oak = oakTextures(THREE, W, D);
+  const floorM = std({ ...oak, normalScale: new THREE.Vector2(.29, .29), roughness: 0.87 });
+  const lightFloorM = std({ map: oak.map, roughness: .46 });
   const plane = (w, h, m, pos, rx, ry) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); p.position.copy(pos); p.rotation.set(rx, ry, 0, "YXZ"); S.add(p); return p; };
-  plane(W, D, floorM, P(W / 2, D / 2, 0), -Math.PI / 2, 0);
+  const floor = plane(W, D, floorM, P(W / 2, D / 2, 0), -Math.PI / 2, 0);
   plane(W, D, ceilM, P(W / 2, D / 2, H), Math.PI / 2, 0);
   plane(W, H, wallM, P(W / 2, 0, H / 2), 0, 0);                    // wall A
   plane(W, H, wallM, P(W / 2, D, H / 2), 0, Math.PI);              // wall C
@@ -322,15 +377,19 @@ export function createScene(rig, view, first = "all") {      // first: the view 
   const models = lampModels({ S, P, W, D, H, GLOW, std, canvasTexture });      // how the lamps look and hang on the pipes
 
   let haze = AIR, hazeTarget = AIR, hazeFixed = null, clock = 0, tier = 0;
+  let look = "natural", limitFps = 0, fixedQuality = false, disposed = false, laserDark = false;
   const shared = { tDepth: { value: null }, tNoise: { value: noise }, res: { value: new THREE.Vector2(1, 1) }, near: { value: C.near },
     far: { value: C.far }, fwd: { value: new THREE.Vector3() }, haze: { value: 0 }, T: { value: 0 }, seed: { value: 0 } };
   const volGeometry = new THREE.CylinderGeometry(1, 1, 1, 20, 1, false); volGeometry.rotateX(Math.PI / 2); volGeometry.translate(0, 0, 0.5);
+  const maskGeometry = new THREE.PlaneGeometry(2, 2);
+  const roomBounds = { value: new THREE.Vector3(W / 2 + 0.008, H + 0.008, D / 2 + 0.008) };
   const beams = [], eye = new THREE.Vector3();
   function makeBeam(kind, model) {
     const k = KIND[kind], rp = model.origin, pos = P(...rp);
     const u = { ...shared, A: { value: new THREE.Vector3() }, U: { value: new THREE.Vector3(0, -1, 0) }, X: { value: new THREE.Vector3() },
       Y: { value: new THREE.Vector3() }, col: { value: new THREE.Color(0) }, r0: { value: k.r0 }, slope: { value: k.slope }, L: { value: 1 },
-      fall: { value: k.fall }, edge: { value: k.edge }, steps: { value: k.steps },
+      fall: { value: k.fall }, edge: { value: k.edge }, steps: { value: k.steps }, gobo: { value: 0 },
+      scatter: { value: { head: .34, par: .23, cob: .18 }[kind] },
       tShade: { value: null }, shadeM: { value: new THREE.Matrix4() }, shaded: { value: 0 } };
     const vol = new THREE.Mesh(volGeometry, new THREE.ShaderMaterial({ uniforms: u, vertexShader: VOL_VS, fragmentShader: VOL_FS,
       blending: THREE.AdditiveBlending, transparent: true, depthTest: false, depthWrite: false, side: THREE.BackSide }));
@@ -346,9 +405,17 @@ export function createScene(rig, view, first = "all") {      // first: the view 
     const fill = kind === "head" ? new THREE.PointLight(0xffffff, 0, 2.6, 2) : null;      // a head's pool lights what is near it
     if (fill) S.add(fill);
     const c = new THREE.Color(), d3 = new THREE.Vector3(0, -1, 0), side = new THREE.Vector3(), lensAt = new THREE.Vector3();
+    const power = { value: 0 };
+    const mask = kind === "head" ? new THREE.Mesh(maskGeometry, new THREE.ShaderMaterial({
+      uniforms: { A: u.A, U: u.U, X: u.X, Y: u.Y, r0: u.r0, slope: u.slope, gobo: u.gobo, bounds: roomBounds,
+        color: { value: c }, power, focus: u.L, tShade: u.tShade, shadeM: u.shadeM, shaded: u.shaded },
+      vertexShader: GOBO_VS, fragmentShader: GOBO_FS,
+      blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+    })) : null;
+    if (mask) { mask.visible = false; mask.layers.set(GLOW); S.add(mask); }
     const beam = {
       level: 0, kind, color: c, weight: k.bounce,
-      spot: sp,
+      spot: sp, lensAt, aim: d3,
       aimDir(d) {
         moved = true;
         const hit = roomHit(rp, d, { W, D, H });
@@ -360,20 +427,36 @@ export function createScene(rig, view, first = "all") {      // first: the view 
         sp.target.position.copy(t); model.point(t, d3);
         lensAt.copy(pos).addScaledVector(d3, model.front);
         if (fill) fill.position.copy(t).addScaledVector(n, 0.22);
+        if (mask) {
+          const stretch = Math.max(0.23, -d3.dot(n));
+          const radius = Math.min(1.7, (k.r0 + k.slope * u.L.value) / stretch);
+          mask.position.copy(t).addScaledVector(n, 0.006);
+          mask.lookAt(mask.position.clone().add(n));
+          mask.scale.set(radius, radius, 1);
+        }
       },
       set(rgb, i) { c.setRGB(rgb[0], rgb[1], rgb[2]); beam.level = i; },
+      setGobo(name) { u.gobo.value = GOBO[name] ?? 0; },
       tick() {
         const i = beam.level;
         vol.visible = i > 0.002;
         u.col.value.copy(c).multiplyScalar(i * k.air * beamIn(haze, 0.22)); u.steps.value = Math.max(4, Math.round(k.steps * TIERS[tier].steps));
-        sp.color.copy(c); sp.intensity = k.candela * i;
+        const patterned = mask && u.gobo.value > 0;
+        sp.color.copy(c); sp.intensity = k.candela * i * (patterned ? 0.25 : 1);
+        if (mask) {
+          mask.visible = !!patterned && i > 0.002;
+          power.value = Math.min(8, 12 * i / Math.max(0.6, u.L.value * u.L.value));
+        }
         if (sp.castShadow && moved && i > 0.002) { sp.shadow.needsUpdate = true; moved = false; }
         u.shaded.value = sp.castShadow && sp.shadow.map ? 1 : 0; u.tShade.value = sp.shadow.map ? sp.shadow.map.texture : null;
-        if (fill) { fill.color.copy(c); fill.intensity = 1.1 * i; }
-        // Looking into a lamp dazzles; from the side its lens is just a bright disc (the glow comes from that).
-        const into = Math.max(0, eye.copy(C.position).sub(lensAt).normalize().dot(d3));
+        if (fill) { fill.color.copy(c); fill.intensity = 1.1 * i * (patterned ? 0.65 : 1); }
+        beam.lensFor(C.position);
+      },
+      lensFor(viewer) {
+        // A reflected view of a lens sees the lamp from below, at a different angle.
+        const into = Math.max(0, eye.copy(viewer).sub(lensAt).normalize().dot(d3));
         const see = kind === "head" ? 0.1 + 0.9 * Math.pow(into, 12) : 0.3 + 0.7 * into * into;
-        model.lens.color.copy(c).multiplyScalar(i * k.lens * see).addScalar(model.rest || 0.035);     // unlit, a lens still shows a little
+        model.lens.color.copy(c).multiplyScalar(beam.level * k.lens * see).addScalar(model.rest || 0.035);
       },
     };
     beams.push(beam);
@@ -384,46 +467,64 @@ export function createScene(rig, view, first = "all") {      // first: the view 
   // the same strokes leave in the haze, with brighter rays to the picture's corners.
   const lasers = [], guess = document.createElement("div");
   guess.textContent = "Laser: wielkość i wysokość obrazu są przybliżone"; guess.hidden = true;
-  Object.assign(guess.style, { position: "absolute", left: "50%", bottom: "4.2rem", transform: "translateX(-50%)", zIndex: 1, background: "rgba(12,13,15,.8)", color: "#d2cfc6", padding: ".4rem .8rem", borderRadius: "999px", font: "500 max(12px, .85rem)/1.3 \"IBM Plex Sans\", system-ui, sans-serif", pointerEvents: "none" });
+  Object.assign(guess.style, { position: "absolute", left: "50%", bottom: "4.2rem", transform: "translateX(-50%)", zIndex: 1, background: "rgba(12,13,15,.8)", color: "#d2cfc6", padding: ".4rem .8rem", borderRadius: ".35rem", font: "500 max(12px, .85rem)/1.3 Inter, system-ui, sans-serif", pointerEvents: "none" });
   view.appendChild(guess);
-  function makeLaser(pos, box) {
+  function makeLaser(pos, box, presets, startAddress) {
     const dir = pos[0] < W / 2 ? 1 : -1, { eye: eyeM, exit: from } = models.laser(pos, box), wallX = pos[0] < W / 2 ? W - 0.09 : 0.09;     // 9 cm off the wall: a window frame, a blind or a pipe there catches the picture too
     const how = LASER_AT[box], turn = how.turn * Math.PI / 180, cos = Math.cos(turn) * how.half, sin = Math.sin(turn) * how.half;
     const rgb = [0, 1, 2].map(k => how.colours.reduce((sum, c) => sum + c[k], 0) / how.colours.length);       // all of it together
     const I = { value: 0 }, air = { I, haze: shared.haze, T: shared.T, tNoise: shared.tNoise };
-    const at = [], other = [], side = [], power = [], tint = [], index = [], sheet = [], normal = [], sheetTint = [];
-    const ray = (a, b, k, ca, cb = ca) => {
-      const n = at.length / 3;
-      for (const [p, q, sy, c] of [[a, b, 1, ca], [b, a, -1, cb]]) for (const sx of [-1, 1]) { at.push(p.x, p.y, p.z); other.push(q.x, q.y, q.z); side.push(sx, sy); power.push(k); tint.push(...c); }
-      index.push(n, n + 1, n + 2, n + 1, n + 3, n + 2);
-    };
-    for (const line of how.figure) {
-      const points = line.map(([u, v]) => P(wallX, pos[1] - dir * (u * cos - v * sin), how.z + u * sin + v * cos)), far = Math.max(...line.map(p => Math.hypot(...p)));
-      const colour = (i) => how.colours[Math.floor(i / (line.length - 1) * how.colours.length) % how.colours.length];
-      line.forEach((p, i) => {
-        if (i && far > 0.5 && Math.hypot(...p) > far * 0.75) ray(from, points[i], 0.2, colour(i));         // the outer corners, where the point rests
-        if (!i) return;
-        const steps = how.colours.length > 1 ? 6 : 1;                 // a stroke changes colour on its way
-        for (let k = 0; k < steps; k++) {
-          const a = points[i - 1].clone().lerp(points[i], k / steps), b = points[i - 1].clone().lerp(points[i], (k + 1) / steps), n = new THREE.Vector3().crossVectors(a.clone().sub(from), b.clone().sub(from)).normalize();
-          const c = colour(i - 1 + k / steps); ray(a, b, 4, c);
-          for (const q of [from, a, b]) { sheet.push(q.x, q.y, q.z); normal.push(n.x, n.y, n.z); sheetTint.push(...c); }
-        }
-      });
+    const px = { value: 0.001 }, groups = new Map();
+    function drawing(figure) {
+      const at = [], other = [], side = [], power = [], tint = [], index = [], sheet = [], normal = [], sheetTint = [];
+      const ray = (a, b, k, ca, cb = ca) => {
+        const n = at.length / 3;
+        for (const [p, q, sy, c] of [[a, b, 1, ca], [b, a, -1, cb]]) for (const sx of [-1, 1]) { at.push(p.x, p.y, p.z); other.push(q.x, q.y, q.z); side.push(sx, sy); power.push(k); tint.push(...c); }
+        index.push(n, n + 1, n + 2, n + 1, n + 3, n + 2);
+      };
+      for (const line of figure) {
+        const points = line.map(([u, v]) => P(wallX, pos[1] - dir * (u * cos - v * sin), how.z + u * sin + v * cos)), far = Math.max(...line.map(p => Math.hypot(...p)));
+        const colour = (i) => how.colours[Math.floor(i / (line.length - 1) * how.colours.length) % how.colours.length];
+        line.forEach((p, i) => {
+          if (i && far > 0.5 && Math.hypot(...p) > far * 0.75) ray(from, points[i], 0.2, colour(i));         // the outer corners, where the point rests
+          if (!i) return;
+          const steps = how.colours.length > 1 ? 6 : 1;                 // a stroke changes colour on its way
+          for (let k = 0; k < steps; k++) {
+            const a = points[i - 1].clone().lerp(points[i], k / steps), b = points[i - 1].clone().lerp(points[i], (k + 1) / steps), n = new THREE.Vector3().crossVectors(a.clone().sub(from), b.clone().sub(from)).normalize();
+            const c = colour(i - 1 + k / steps); ray(a, b, 4, c);
+            for (const q of [from, a, b]) { sheet.push(q.x, q.y, q.z); normal.push(n.x, n.y, n.z); sheetTint.push(...c); }
+          }
+        });
+      }
+      const attribute = (g, name, list, size) => g.setAttribute(name, new THREE.Float32BufferAttribute(list, size));
+      const g = new THREE.BufferGeometry(), group = new THREE.Group(); group.visible = false; S.add(group);
+      attribute(g, "position", at, 3); attribute(g, "other", other, 3); attribute(g, "side", side, 2); attribute(g, "power", power, 1); attribute(g, "tint", tint, 3); g.setIndex(index);
+      const f = new THREE.BufferGeometry(); attribute(f, "position", sheet, 3); attribute(f, "plane", normal, 3); attribute(f, "tint", sheetTint, 3);
+      const light = (geometry, uniforms, vertexShader, fragmentShader) => {
+        const m = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+        m.frustumCulled = false; m.layers.set(LASERS); group.add(m);
+      };
+      light(g, { ...air, px, width: { value: 0.005 } }, LASER_VS, LASER_FS); light(f, { ...air, from: { value: from } }, SHEET_VS, SHEET_FS);
+      return group;
     }
-    const attribute = (g, name, list, size) => g.setAttribute(name, new THREE.Float32BufferAttribute(list, size));
-    const g = new THREE.BufferGeometry(), px = { value: 0.001 }, group = new THREE.Group(); group.visible = false; S.add(group);
-    attribute(g, "position", at, 3); attribute(g, "other", other, 3); attribute(g, "side", side, 2); attribute(g, "power", power, 1); attribute(g, "tint", tint, 3); g.setIndex(index);
-    const f = new THREE.BufferGeometry(); attribute(f, "position", sheet, 3); attribute(f, "plane", normal, 3); attribute(f, "tint", sheetTint, 3);
-    const light = (geometry, uniforms, vertexShader, fragmentShader) => {
-      const m = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
-      m.frustumCulled = false; m.layers.set(GLOW); group.add(m);
-    };
-    light(g, { ...air, px, width: { value: 0.005 } }, LASER_VS, LASER_FS); light(f, { ...air, from: { value: from } }, SHEET_VS, SHEET_FS);
+    let active = drawing(how.figure);
+    groups.set("default", active);
     const wash = new THREE.PointLight(new THREE.Color(...rgb), 0, 2.2, 2); wash.position.copy(P(wallX - dir * 0.3, pos[1], how.z)); S.add(wash);
     const laser = {
-      on: false, rgb, measured: how.measured,
-      set(on) { laser.on = group.visible = !!on; guess.hidden = !lasers.some(l => l.on && !l.measured); wash.intensity = on ? 0.1 : 0; eyeM.color.setRGB(...(on ? rgb.map(v => v * 6 + 0.3) : [0.01, 0.01, 0.01])); },
+      on: false, rgb, measured: how.measured, preset: null,
+      set(on, dmx) {
+        const match = showingLaser(presets, dmx, startAddress), preset = match.preset;
+        on = preset ? match.on : on;
+        const name = laserPreviewShape(preset);
+        active.visible = false;
+        if (!groups.has(name)) groups.set(name, drawing(LASER_SHAPES[name]));
+        active = groups.get(name);
+        laser.preset = preset?.name ?? null;
+        laser.on = active.visible = !!on;
+        wash.intensity = on ? 0.1 : 0;
+        eyeM.color.setRGB(...(on ? rgb.map(v => v * 6 + 0.3) : [0.01, 0.01, 0.01]));
+        return on;
+      },
       tick(p) { I.value = 3.2 * beamIn(haze, 0.3); px.value = p; },
     };
     lasers.push(laser);
@@ -453,6 +554,8 @@ export function createScene(rig, view, first = "all") {      // first: the view 
   }
 
   const lamps = {};
+  const headGobos = new Map();
+  const approvedLasers = rig.calibration?.lasers?.approved || [];
   for (const f of rig.fixtures) {
     const toward = (t, [x, y, z]) => [t.x + W / 2 - x, t.z + D / 2 - y, t.y - z];
     if (f.kind === "par" || f.kind === "par_uv") {
@@ -461,8 +564,10 @@ export function createScene(rig, view, first = "all") {      // first: the view 
       const model = models.can(f.pos, "cob"); lamps[f.key] = makeBeam("cob", model); lamps[f.key].aimDir(toward(fixedTarget(f.pos, 1.1), model.origin));
     } else if (f.kind === "head") {
       lamps[f.key] = makeBeam("head", models.head(f.pos, rig.calibration?.head?.mounts?.[f.key])); lamps[f.key].aimDir([0, 0, -1]);
+      if (f.channels?.gobo) headGobos.set(f.key, f.channels.gobo);
     }
-    else if (f.kind === "laser") lamps[f.key] = makeLaser(f.pos, f.beam === "green" ? "green" : "rgb");
+    else if (f.kind === "laser") lamps[f.key] = makeLaser(f.pos, f.beam === "green" ? "green" : "rgb",
+      approvedLasers.filter(preset => preset.laser === f.key), f.start ?? Math.min(...Object.values(f.channels)));
     else if (f.kind === "fog") lamps[f.key] = makeFogMachine(f.pos);
   }
 
@@ -554,20 +659,35 @@ export function createScene(rig, view, first = "all") {      // first: the view 
   function home(colours) { for (const [key, rgb] of Object.entries(colours || {})) homeLamps[key]?.(rgb); }
 
   if (shadows) S.traverse(o => { if (o.isMesh && o.material.isMeshStandardMaterial) o.receiveShadow = true; });
+  const roomEmission = new Map();
+  S.traverse(o => {
+    for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
+      const colour = material?.emissive;
+      if (colour && colour.r + colour.g + colour.b > 0) roomEmission.set(material, material.emissiveIntensity);
+    }
+  });
+  let roomDark = false;
 
   let state = {};
   // Heads turn as fast as the real ones (ruch.js); `still`: a picture of one moment, everything is already there.
   const heads = {};                                 // head -> { at, want } in 16-bit pan and tilt
   function apply(dmx, still = false) {
+    if (disposed) return;
     state = decode(dmx, rig);
     for (const [key, s] of Object.entries(state)) {
       const lamp = lamps[key];
       if (!lamp) continue;
-      if (s.kind === "laser" || s.kind === "fog") { lamp.set(s.on); continue; }
+      if (s.kind === "laser") {
+        s.on = lamp.set(s.on, dmx); s.intensity = Number(s.on); s.preset = lamp.preset;
+        continue;
+      }
+      if (s.kind === "fog") { lamp.set(s.on); continue; }
       if (s.kind === "head") {
         const h = heads[key] ||= { at: null, of: headOf(rig.calibration, key) };
         h.want = s.turned;
         if (still || !h.at) { h.at = h.want; lamp.aimDir(s.dir); }
+        s.gobo = goboFor(rig.calibration.head, dmx[(headGobos.get(key) || 0) - 1]);
+        lamp.setGobo(s.gobo);
       }
       let rgb = s.color, level = s.kind === "cob" ? s.intensity * 0.45 : s.intensity;
       if (s.kind === "par" || s.kind === "par_uv") { const white = Math.min(...rgb); rgb = rgb.map((c, i) => c - white + white * PAR_WHITE[i]); }
@@ -578,6 +698,11 @@ export function createScene(rig, view, first = "all") {      // first: the view 
       }
       lamp.set(rgb, level);
     }
+    const activeLasers = lasers.filter(laser => laser.on);
+    const presets = activeLasers.map(laser => laser.preset).filter(Boolean);
+    const note = presets.length ? `Laser: ${presets.join(" · ")} (wizualizacja przybliżona)` : "Laser: wielkość i wysokość obrazu są przybliżone";
+    if (guess.textContent !== note) guess.textContent = note;
+    guess.hidden = !activeLasers.some(laser => !laser.measured);
   }
 
   // ---- drawing --------------------------------------------------------------------------------------------
@@ -590,14 +715,26 @@ export function createScene(rig, view, first = "all") {      // first: the view 
   const downM = shader(DOWN_FS, { t: { value: null }, px: { value: new THREE.Vector2() } });
   const upM = shader(UP_FS, { t: { value: null }, add: { value: null }, px: { value: new THREE.Vector2() } });
   const finalM = shader(FINAL_FS, { tScene: { value: null }, tVol: { value: null }, tBloom: { value: null }, tDepth: { value: null },
-    air: { value: new THREE.Color(0) }, glow: { value: 0.1 }, exposure: { value: 1 }, near: shared.near, far: shared.far, seed: shared.seed });
+    air: { value: new THREE.Color(0) }, glow: { value: 0.1 }, exposure: { value: 1 }, near: shared.near, far: shared.far,
+    seed: shared.seed, floorLook: { value: 0 } });
   const hdr = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, stencilBuffer: false };
+  const reflection = floorReflection(THREE, R, S, floor, oak, hdr, GLOW);
+  const lensFor = eye => { for (const beam of beams) beam.lensFor(eye); };
+  const reflectFloor = () => tier === 0 && caps.isWebGL2;
   let rtScene = null, rtDepth = null, rtVol = null, down = [], up = [];
-  const LEVELS = 5;
-  function targets(w, h) {
+  function releaseTargets() {
     for (const t of [rtScene, rtDepth, rtVol, ...down, ...up]) t?.dispose();
+    rtScene = rtDepth = rtVol = null; down = []; up = [];
+  }
+  function targets(w, h) {
+    releaseTargets();
     const q = TIERS[tier];
-    if (shadows) for (const b of beams) b.spot.castShadow = tier < 2;      // the two plain steps draw no shadows
+    floor.material = tier >= 2 ? lightFloorM : floorM;
+    reflection.resize(w, h, reflectFloor());
+    if (shadows) for (const b of beams) {
+      b.spot.castShadow = tier < 2;                                      // the two plain steps draw no shadows
+      if (b.spot.castShadow) b.spot.shadow.needsUpdate = true;
+    }
     rtScene = q.msaa && R.capabilities.isWebGL2 ? new THREE.WebGLMultisampleRenderTarget(w, h, { ...hdr, depthBuffer: true })
       : new THREE.WebGLRenderTarget(w, h, { ...hdr, depthBuffer: true });
     if (rtScene.isWebGLMultisampleRenderTarget) rtScene.samples = q.msaa;
@@ -606,19 +743,28 @@ export function createScene(rig, view, first = "all") {      // first: the view 
     const vw = Math.max(2, Math.round(w * q.vol)), vh = Math.max(2, Math.round(h * q.vol));
     rtVol = new THREE.WebGLRenderTarget(vw, vh, hdr);
     shared.res.value.set(vw, vh);
-    down = []; up = [];
-    for (let i = 0, bw = w, bh = h; i < LEVELS; i++) {
+    const levels = tier >= 2 ? 3 : 5;
+    for (let i = 0, bw = w, bh = h; i < levels; i++) {
       bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1);
-      down.push(new THREE.WebGLRenderTarget(bw, bh, hdr)); if (i < LEVELS - 1) up.push(new THREE.WebGLRenderTarget(bw, bh, hdr));
+      down.push(new THREE.WebGLRenderTarget(bw, bh, hdr)); if (i < levels - 1) up.push(new THREE.WebGLRenderTarget(bw, bh, hdr));
     }
     shared.tDepth.value = finalM.uniforms.tDepth.value = rtDepth.depthTexture;
   }
 
   const wash = new THREE.Color(), spill = new THREE.Color(), tmp = new THREE.Color();
+  const glints = floorGlints(THREE, W, D, beams);
+  glints.mesh.layers.set(GLOW);
+  glints.mesh.renderOrder = 1;
+  S.add(glints.mesh);
   let used = null;                                  // how much light the eye has got used to
-  let last = performance.now(), slow = 0, watched = 0, watchedMs = 0, frames = 0, size = [0, 0];
+  let last = performance.now(), due = null, slow = 0, watched = 0, watchedMs = 0, frames = 0, size = [0, 0];
   function render() {
-    const now = performance.now(), ms = now - last, dt = Math.min(1, ms / 1000); last = now;
+    if (disposed || document.hidden || !rtScene || !view.clientWidth || !view.clientHeight) return false;
+    const now = performance.now(), ms = now - last, dt = Math.min(1, ms / 1000);
+    const interval = limitFps ? 1000 / limitFps : 0;
+    if (due !== null && now < due - 0.5) return false;
+    due = (due === null || now - due > interval ? now : due) + interval;
+    last = now;
     // Haze builds over ~3 s while the machine runs and clears over ~25 s (or is set by hand: setHaze).
     if (hazeFixed !== null) haze = hazeFixed;
     else haze += hazeTarget > haze ? (hazeTarget - haze) * Math.min(1, dt / 3) : (hazeTarget - haze) * Math.min(1, dt / 25);
@@ -636,11 +782,18 @@ export function createScene(rig, view, first = "all") {      // first: the view 
     C.updateMatrixWorld(); C.getWorldDirection(shared.fwd.value);
     shared.haze.value = haze; shared.T.value = clock; shared.seed.value = (frames % 64) * 7.31;
     wash.setRGB(0, 0, 0); spill.setRGB(0, 0, 0);
+    const dark = laserDark && !beams.some(b => b.level > 0) && !homeNow.some(h => h.c.r + h.c.g + h.c.b > 0);
+    if (roomDark !== dark) {
+      roomDark = dark;
+      base.intensity = dark ? 0 : 0.15;
+      for (const [material, intensity] of roomEmission) material.emissiveIntensity = dark ? 0 : intensity;
+    }
     for (const b of beams) {
       b.tick();
       tmp.copy(b.color).multiplyScalar(b.level * b.weight);
       (b.kind === "head" ? spill : wash).add(tmp);
     }
+    glints.update(C.position, !dark && look !== "direction" && tier < 2 && !reflectFloor());
     for (const h of homeNow) wash.add(tmp.copy(h.c).multiplyScalar(h.weight));
     const px = 1.5 * 2 * Math.tan(C.fov * Math.PI / 360) / Math.max(1, size[1]);
     for (const l of lasers) { l.tick(px); if (l.on) spill.add(tmp.setRGB(...l.rgb).multiplyScalar(0.25)); }
@@ -651,17 +804,21 @@ export function createScene(rig, view, first = "all") {      // first: the view 
     // After a quiet passage the eye is wide open: a drop hits hard, then settles within a second or two.
     const now_ = wash.r + wash.g + wash.b + 0.6 * (spill.r + spill.g + spill.b);
     used = used === null ? now_ : used + (now_ - used) * (1 - Math.exp(-dt / (now_ > used ? 1.3 : 2.5)));
-    finalM.uniforms.exposure.value = Math.max(0.9, Math.min(1.5, 1.95 / Math.pow(used + 2, 0.25)));
+    finalM.uniforms.exposure.value = look === "direction" ? 1.12 : Math.max(0.9, Math.min(1.5, 1.95 / Math.pow(used + 2, 0.25)));
+    finalM.uniforms.floorLook.value = look === "floor" ? 1 : 0;
     finalM.uniforms.glow.value = 0.07 + 0.09 * haze;
 
     C.layers.set(0); S.overrideMaterial = depthM; R.setRenderTarget(rtDepth); R.render(S, C);
-    S.overrideMaterial = null; C.layers.enable(GLOW); R.setRenderTarget(rtScene); R.render(S, C);
+    S.overrideMaterial = null; C.layers.enable(LASERS);
+    if (!roomDark) C.layers.enable(GLOW);
+    if (reflectFloor()) reflection.draw(C, !roomDark && look !== "direction", lensFor);
+    R.setRenderTarget(rtScene); R.render(S, C);
     R.setRenderTarget(rtVol); R.render(SV, C);
     preM.uniforms.tScene.value = finalM.uniforms.tScene.value = rtScene.texture;
     preM.uniforms.tVol.value = finalM.uniforms.tVol.value = rtVol.texture;
     pass(preM, down[0]);
-    for (let i = 1; i < LEVELS; i++) { downM.uniforms.t.value = down[i - 1].texture; downM.uniforms.px.value.set(0.5 / down[i - 1].width, 0.5 / down[i - 1].height); pass(downM, down[i]); }
-    for (let i = LEVELS - 2, from = down[LEVELS - 1]; i >= 0; i--) {
+    for (let i = 1; i < down.length; i++) { downM.uniforms.t.value = down[i - 1].texture; downM.uniforms.px.value.set(0.5 / down[i - 1].width, 0.5 / down[i - 1].height); pass(downM, down[i]); }
+    for (let i = up.length - 1, from = down[down.length - 1]; i >= 0; i--) {
       upM.uniforms.t.value = from.texture; upM.uniforms.add.value = down[i].texture; upM.uniforms.px.value.set(0.5 / from.width, 0.5 / from.height);
       pass(upM, up[i]); from = up[i];
     }
@@ -669,34 +826,110 @@ export function createScene(rig, view, first = "all") {      // first: the view 
     pass(finalM, null);
 
     // Too slow for a while (and not just a hidden tab or a hiccup): draw less finely from now on.
-    if (frames > 20 && ms < 2000) {
-      watched++; watchedMs += ms; if (ms > SLOW_MS) slow++;
+    if (!fixedQuality && frames > 20 && ms < 2000) {
+      watched++; watchedMs += ms; if (ms > Math.max(SLOW_MS, interval * 1.15)) slow++;
       if (watched >= WATCH_FRAMES || watchedMs > 2500 && watched >= 4) {
         if (slow > watched * 0.6 && tier < TIERS.length - 1) { tier++; resize(); }
         watched = slow = watchedMs = 0;
       }
     }
+    return true;
   }
 
   function resize(top) {
+    if (disposed) return;
     if (top !== undefined) view.style.top = top + "px";
     const w = Math.max(1, view.clientWidth), h = Math.max(1, view.clientHeight);
     R.setPixelRatio(Math.min(TIERS[tier].ratio, devicePixelRatio)); R.setSize(w, h);
     const s = R.getDrawingBufferSize(new THREE.Vector2()); size = [s.x, s.y];
     targets(s.x, s.y); C.aspect = w / h; C.updateProjectionMatrix();
+    due = null;
   }
 
   // lookFrom: put the camera at a room point looking at another (tests and close-ups).
   const lookFrom = (from, at) => { C.position.copy(P(...from)); O.target.copy(P(...at)); O.update(); };
-  const show = (name) => lookFrom(views[name].from, views[name].at);
+  function show(name) {
+    const angle = views[name];
+    if (!angle || disposed) return;
+    C.fov = angle.fov || 64; C.updateProjectionMatrix();
+    lookFrom(angle.from, angle.at);
+  }
+  let beforeFloor = null;
+  function setLook(name) {
+    if (disposed || !["direction", "floor", "natural"].includes(name) || name === look) return;
+    if (name === "floor") {
+      beforeFloor = [C.position.clone(), O.target.clone(), C.fov];
+      show("floor");
+    } else if (look === "floor" && beforeFloor) {
+      C.position.copy(beforeFloor[0]); O.target.copy(beforeFloor[1]); C.fov = beforeFloor[2];
+      C.updateProjectionMatrix(); O.update(); beforeFloor = null;
+    }
+    look = name;
+    used = null;
+    due = null;
+  }
+  function setLaserDark(on) {
+    if (disposed || !!on === laserDark) return;
+    laserDark = !!on;
+    due = null;
+  }
+  function setQuality(n, { limitFps: limit = 0, fixed = false } = {}) {
+    if (disposed) return;
+    const next = Number.isFinite(n) ? Math.max(0, Math.min(TIERS.length - 1, Math.floor(n))) : tier;
+    limitFps = Number.isFinite(limit) ? Math.max(0, Math.min(120, limit)) : 0;
+    fixedQuality = !!fixed;
+    watched = slow = watchedMs = 0;
+    due = null;
+    if (next !== tier) { tier = next; resize(); }
+  }
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    O.dispose();
+    releaseTargets();
+    reflection.dispose();
+    const objects = new Set([noise, maskGeometry, volGeometry, shaper.geometry, shaper.material, depthM, preM, downM, upM,
+      finalM, floorM, lightFloorM, ...Object.values(oak)]);
+    for (const world of [S, SV, QS]) world.traverse(node => {
+      if (node.geometry) objects.add(node.geometry);
+      if (node.shadow?.map) objects.add(node.shadow.map);
+      for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+        if (!material) continue;
+        objects.add(material);
+        for (const value of Object.values(material)) if (value?.isTexture) objects.add(value);
+      }
+    });
+    for (const item of objects) item.dispose();
+    R.dispose(); R.forceContextLoss();
+    R.domElement.remove(); guess.remove();
+  }
   const back = v => [v.x + W / 2, v.z + D / 2, v.y];
+  function fixtureAt(clientX, clientY) {
+    const box = R.domElement.getBoundingClientRect();
+    C.updateMatrixWorld();
+    let best = null, nearest = 24;
+    for (const fixture of rig.fixtures) {
+      const point = P(...fixture.pos);
+      if (point.clone().applyMatrix4(C.matrixWorldInverse).z >= 0) continue;
+      point.project(C);
+      if (Math.abs(point.x) > 1 || Math.abs(point.y) > 1 || Math.abs(point.z) > 1) continue;
+      const x = box.left + (point.x + 1) * box.width / 2;
+      const y = box.top + (1 - point.y) * box.height / 2;
+      const distance = Math.hypot(clientX - x, clientY - y);
+      if (distance < nearest) {
+        nearest = distance;
+        best = fixture.key;
+      }
+    }
+    return best;
+  }
   return {
-    apply, home, render, resize, lookFrom, show, state: () => state, haze: () => haze,
+    apply, home, render, resize, show, lookFrom, setLook, setLaserDark, dispose, fixtureAt, state: () => state, haze: () => haze,
     // The haze: a number (the real smoke in the room, or a test) or null (follow the smoke machine in the picture);
     // for tests and measuring: where the camera is,
     // which quality step is in use (0 = best) and the renderer (for measuring).
     setHaze: v => { hazeFixed = v === null ? null : Math.max(0, Math.min(1, v)); },
-    view: () => [back(C.position), back(O.target)], quality: () => tier, setQuality: n => { tier = Math.max(0, Math.min(TIERS.length - 1, n)); watched = slow = watchedMs = 0; resize(); },
+    view: () => [back(C.position), back(O.target)], quality: () => tier, setQuality,
     renderer: R,
   };
 }

@@ -7,10 +7,11 @@
 | [NumPy](https://numpy.org) | obliczenia na dźwięku | BSD-3-Clause |
 | [python-soundfile](https://github.com/bastibe/python-soundfile) z biblioteką libsndfile | czytanie plików muzycznych | BSD-3-Clause; libsndfile: LGPL-2.1 |
 | [three.js](https://threejs.org) r128 z cdnjs i jsDelivr | widok 3D | MIT |
-| Barlow, Big Shoulders, IBM Plex Sans z Google Fonts | kroje pisma | SIL OFL 1.1 |
 | [pytest](https://pytest.org) | tylko testy | MIT |
 
 ## Użyte w kodzie
+
+- **[Inter](https://github.com/rsms/inter)**, Copyright 2016 The Inter Project Authors, licencja [SIL OFL 1.1](sim/kroje/OFL-Inter.txt): krój pisma programu (`sim/kroje/InterVariable.woff2`) i litery w logotypie.
 
 - `ssdmx.py`: stałe protokołu interfejsu SoundSwitch Micro DMX (identyfikatory USB, pakiety startowe, nagłówek klatki, numer wyjścia) pochodzą z projektu [QLC+ SoundSwitch Integration](https://github.com/jloops412/qlcplus-soundswitch-integration), pliki `soundswitchprotocol.h` i `soundswitchprotocol.cpp`, Copyright (c) 2026 QLC+ SoundSwitch Integration contributors, licencja [Apache-2.0](LICENSES/Apache-2.0.txt). Przepisane z C++ na Pythona. Reszta pliku jest własna.
 

@@ -4,22 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Panel świateł</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
+<link href="wyglad.css" rel="stylesheet">
 <style>
   :root {
-    --stage: #06070b; --surface: #10121a; --pad: #191c27; --line: #262a38;
-    --text: #ece8de; --dim: #8b90a3;
+    --stage: var(--bg); --surface: var(--panel); --pad: var(--panel2);
+    --dim: var(--muted); font-size: 16px;
     --strobe: #f4f6ff; --fog: #9aa6c4; --flash: #ffb347; --uv: #7a3cff;
-    --display: "Barlow Condensed", "Arial Narrow", sans-serif;
-    --body: "Barlow", system-ui, sans-serif;
+    --display: var(--font); --body: var(--font);
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--stage); color: var(--text); font: 15px/1.45 var(--body); }
   body { user-select: none; -webkit-user-select: none; }
   button { font: inherit; color: inherit; cursor: pointer; }
-  button:focus-visible, input:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   .hidden { display: none !important; }
 
   /* ---- stage: the room itself is the hero ---- */
@@ -29,7 +25,7 @@
   #hud { position: absolute; left: 18px; bottom: 14px; pointer-events: none; text-shadow: 0 1px 8px #000; }
   #track { font: 500 14px/1.2 var(--body); color: var(--dim); }
   #barline { display: flex; align-items: center; gap: 12px; margin-top: 2px; }
-  #bar { font: 700 44px/1 var(--display); letter-spacing: .01em; font-variant-numeric: tabular-nums; }
+  #bar { font: 700 34px/1.1 var(--display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
   #beat { width: 14px; height: 14px; border-radius: 50%; background: var(--text); opacity: .15; }
   #conn { position: absolute; right: 16px; top: 12px; font: 500 13px var(--body); color: var(--dim); text-shadow: 0 1px 6px #000; }
   #conn::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #c0392b; margin-right: 7px; vertical-align: 1px; }
@@ -46,20 +42,21 @@
 
   /* hold pads: hardware-like, glow in their own colour */
   #pads { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .hold { position: relative; aspect-ratio: 1.35; border: 1px solid var(--line); border-radius: 14px; background: var(--pad);
+  .hold { position: relative; aspect-ratio: 1.35; border: 1px solid transparent; border-radius: 10px; background: var(--pad);
           touch-action: none; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start;
           padding: 14px 16px; text-align: left; transition: background .06s, box-shadow .06s, color .06s; }
-  .hold b { font: 700 30px/1 var(--display); letter-spacing: .01em; }
+  .hold b { font: 700 24px/1.1 var(--display); letter-spacing: -.02em; }
   .hold small { font: 500 13px/1.3 var(--body); color: var(--dim); min-height: 17px; margin-top: 4px; }
   .hold .meter { position: absolute; left: 0; top: 0; height: 4px; width: 0; background: currentColor; opacity: .9; }
   .hold.wait { opacity: .5; }
   .hold.wait .meter { background: var(--dim); }
   #h-strobe { --c: var(--strobe); } #h-fog { --c: var(--fog); } #h-flash { --c: var(--flash); }
   .hold:not(#h-blackout) { border-top: 3px solid color-mix(in srgb, var(--c) 55%, transparent); }
-  .hold.on:not(#h-blackout) { background: var(--c); color: #0a0b10; box-shadow: 0 0 34px color-mix(in srgb, var(--c) 70%, transparent); }
+  .hold.on:not(#h-blackout) { background: var(--c); color: #0a0b10; }
   .hold.on:not(#h-blackout) small { color: #0a0b10; }
-  #h-blackout { border-top: 3px solid #000; }
-  #h-blackout.on { background: #000; border-color: var(--text); }
+  #h-blackout { background: #46161e; color: #ffd2d7; border-top: 3px solid var(--rec); }
+  #h-blackout.on { background: #8a1c2c; border-color: var(--rec); }
+  #h-blackout small { color: #e4b4ba; }
 
   /* colours: each palette is a row of six lamps */
   #palettes { display: flex; flex-direction: column; gap: 6px; }
@@ -69,8 +66,8 @@
   .pal .lamps { display: flex; gap: 7px; }
   .pal .lamps i { width: 16px; height: 16px; border-radius: 50%; background: var(--c); opacity: .55; }
   .pal span { font: 600 18px/1 var(--display); color: var(--dim); }
-  .pal.sel { background: var(--surface); border-color: var(--line); }
-  .pal.sel .lamps i { opacity: 1; box-shadow: 0 0 10px var(--c), 0 0 2px var(--c); }
+  .pal.sel { background: var(--accent-bg); border-color: var(--accent-line); }
+  .pal.sel .lamps i { opacity: 1; }
   .pal.sel span { color: var(--text); }
   .pal.show .lamps i { background: transparent; border: 1.5px dashed var(--dim); opacity: .8; }
 
@@ -88,38 +85,40 @@
   #room .beam { stroke: var(--flash); stroke-width: 3; opacity: .75; }
   #room .target { cursor: pointer; }
   #room .target circle { fill: rgba(255,255,255,.04); stroke: var(--dim); stroke-width: 2; }
-  #room .target text { fill: var(--dim); font: 600 30px var(--display); text-anchor: middle; }
+  #room .target text { fill: var(--dim); font: 600 20px var(--display); text-anchor: middle; }
   #room .target:hover circle { stroke: var(--text); }
-  #room .target.sel circle { fill: rgba(255,179,71,.18); stroke: var(--flash); }
+  #room .target.sel circle { fill: rgba(183,155,255,.3); stroke: #fff; }
   #room .target.sel text { fill: var(--text); }
   .chips { display: flex; gap: 8px; flex-wrap: wrap; }
-  .chip { border: 1px solid var(--line); background: var(--pad); border-radius: 18px; padding: 6px 14px; font: 600 16px/1 var(--display); color: var(--dim); }
-  .chip.sel { color: var(--text); border-color: var(--flash); }
+  .chip { border: 1px solid var(--line); background: var(--pad); border-radius: 6px; padding: 8px 14px; font: 600 15px/1 var(--display); color: var(--dim); }
+  .chip.sel { color: #fff; background: var(--accent-bg); border-color: var(--accent-line); }
 
   #uvfader { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
   #uv { width: 88px; height: 56px; border-radius: 12px; border: 1px solid var(--line); background: var(--pad); font: 700 24px/1 var(--display); }
-  #uv.sel { background: var(--uv); color: #fff; box-shadow: 0 0 28px color-mix(in srgb, var(--uv) 75%, transparent); border-color: var(--uv); }
+  #uv.sel { background: var(--uv); color: #fff; border-color: var(--uv); }
   .fader label { display: flex; justify-content: space-between; font: 600 17px/1 var(--display); color: var(--dim); margin-bottom: 8px; }
   .fader label output { color: var(--text); font-variant-numeric: tabular-nums; }
   input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 10px; border-radius: 5px; background: var(--line); }
-  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 40px; border-radius: 6px; background: #d9d4c7; border: 3px solid #4a4f63; }
-  input[type=range]::-moz-range-thumb { width: 22px; height: 36px; border-radius: 6px; background: #d9d4c7; border: 3px solid #4a4f63; }
-  #program { width: 100%; padding: 15px; border-radius: 12px; border: 1px solid var(--line); background: transparent; font: 700 22px/1 var(--display); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 40px; border-radius: 6px; background: #dfe3ea; border: 3px solid #4a4f5b; }
+  input[type=range]::-moz-range-thumb { width: 22px; height: 36px; border-radius: 6px; background: #dfe3ea; border: 3px solid #4a4f5b; }
+  #program { width: 100%; padding: 15px; border-radius: 12px; border: 1px solid var(--line); background: transparent; font: 600 18px/1 var(--display); }
   #program:hover { background: var(--surface); }
 
   /* login */
   #login { min-height: 100vh; display: grid; place-content: center; text-align: center; gap: 14px; }
-  #login h1 { font: 700 40px/1 var(--display); margin: 0; }
+  #login .brand { justify-content: center; font-size: 17px; margin-bottom: 14px; } #login .brand i { width: 30px; height: 31px; }
+  #login h1 { font: 700 32px/1.1 var(--display); letter-spacing: -.025em; margin: 0; }
   #login p { color: var(--dim); margin: 0; }
   #code { font: 700 46px/1 var(--display); letter-spacing: 14px; width: 230px; text-align: center; padding: 12px 0 12px 14px; justify-self: center;
           background: var(--pad); color: var(--text); border: 1px solid var(--line); border-radius: 14px; }
-  #enter { justify-self: center; width: 230px; padding: 14px; border-radius: 12px; border: 0; background: var(--text); color: #0a0b10; font: 700 22px/1 var(--display); }
+  #enter { justify-self: center; width: 230px; padding: 14px; border-radius: 12px; border: 0; background: var(--text); color: #0a0b10; font: 600 18px/1 var(--display); }
   #loginmsg { color: #f19a9a !important; min-height: 20px; }
   @media (prefers-reduced-motion: reduce) { .hold, #msg { transition: none; } }
 </style>
 </head>
 <body>
 <div id="login" class="hidden">
+  <div class="brand"><i aria-hidden="true"></i>Lighting Director</div>
   <h1>Panel świateł</h1>
   <p>Wpisz kod z ekranu komputera DJ-a.</p>
   <input id="code" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Kod">

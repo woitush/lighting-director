@@ -21,7 +21,12 @@ class FixtureState:
     strobe_hz: float = 0.0
     uv: float = 0.0
     own_strobe: bool = False           # the user's own strobe: the warden lets it flash
+    own_laser: bool = False            # the owner's own laser: the warden lets it shine
+    dark_beat: bool = False            # a blinking laser in its dark half (engine.to_dmx)
     look: str | None = None            # which of the approved looks a laser shows (None: the first)
+    gobo: str | None = None
+    laser_only: bool = False
+    music_strobe: bool = False
 
 
 @dataclass
@@ -53,6 +58,7 @@ def _set(ctx: Ctx, key: str, level: float, rgb=WHITE, target=None, strobe_hz: fl
     state.intensity = float(level)
     state.color = tuple(rgb)
     state.strobe_hz, state.own_strobe = strobe_hz, False
+    state.music_strobe = False
     if target is not None:
         state.target = target
 
@@ -130,8 +136,14 @@ def blackout(ctx: Ctx) -> None:
 
 
 def laser(ctx: Ctx) -> None:
+    from .show import own_laser
+    blink = ctx.params.get("blink")                    # lit in the first half of every so many bars, on the beat
+    lit = not blink or ((ctx.bar - 1) / blink + 1e-6) % 1 < 0.5
     _set(ctx, ctx.params["laser"], ctx.params.get("level", 1.0), color(ctx.params.get("color")))
-    ctx.frame[ctx.params["laser"]].look = ctx.params.get("look")
+    state = ctx.frame[ctx.params["laser"]]
+    state.dark_beat = not lit
+    state.look, state.own_laser = ctx.params.get("look"), ctx.item is not None and own_laser(ctx.item)
+    state.laser_only = ctx.params.get("laser_only") is True
 
 
 def uv(ctx: Ctx) -> None:
@@ -153,6 +165,10 @@ def fade(ctx: Ctx) -> None:
 
 from .moves import move  # noqa: E402  (moves imports helpers from here lazily)
 
+def stage_scene(ctx: Ctx) -> None:
+    from .dynamics import paint
+    paint(ctx)
+
 def home(ctx: Ctx) -> None:
     """A block for the home lamps lights no stage lamp (home_show.HomeShow plays it)."""
 
@@ -160,6 +176,7 @@ def home(ctx: Ctx) -> None:
 EFFECTS: dict[str, Callable[[Ctx], None]] = {
     "palette": palette, "circle": circle, "hit": hit, "strobe": strobe,
     "spot": spot, "blackout": blackout, "laser": laser, "move": move, "fade": fade, "home": home, "uv": uv, "fog": fog,
+    "stage_scene": stage_scene,
 }
 
 

@@ -16,7 +16,7 @@ import random
 
 from .analysis import Section, track_slug
 from .autoloops import PHRASE_BARS, render_autoloop
-from .effects import COBS, PARS, Ctx, FixtureState, color
+from .effects import COBS, HEADS, PARS, Ctx, FixtureState, color
 from .grid import Grid
 from .settings import LASERS
 from .show import STROBE_MAX_SECONDS, STROBE_MIN_GAP_BARS, Item, Show
@@ -294,6 +294,9 @@ def _cut_to(item: Item, a: float, b: float) -> Item | None:
 def part_params(item: Item, start: float, end: float) -> dict:
     """The params of the part of an automatic block between two bars inside it, so that it plays as it did there."""
     params = copy.deepcopy(item.params)
+    if item.effect == "stage_scene":
+        elapsed, length = params.get("phase_window", (0.0, item.end_bar - item.start_bar))
+        params["phase_window"] = [elapsed + start - item.start_bar, length]
     if "ramp" in params:
         r0, r1 = params["ramp"]
         at = lambda bar: r0 + (r1 - r0) * (bar - item.start_bar) / (item.end_bar - item.start_bar)
@@ -303,7 +306,7 @@ def part_params(item: Item, start: float, end: float) -> dict:
     return params
 
 
-KEPT = ("lanes", "auto_mute", "style_blocks", "sense", "beats", "home", "contrast")             # of a track, when its automation is made again
+KEPT = ("lanes", "auto_mute", "style_blocks", "sense", "beats", "home", "contrast", "auto_strobe_music", "staged_dynamics")
 
 
 def remake(show: Show, sections: list[Section], rig, bank: dict, style: str | None = None, blocks: list[dict] | None = None,
@@ -323,7 +326,16 @@ def remake(show: Show, sections: list[Section], rig, bank: dict, style: str | No
     track = fresh.track | {k: v for k, v in show.track.items() if k in KEPT}
     track.pop("style_blocks", None)
     used = {n: spec for n in dict.fromkeys([style, *(b["style"] for b in blocks)]) if (spec := presets.get(n, specs))}
-    return Show(track | ({"style_blocks": blocks} if blocks else {}) | ({"presets": copy.deepcopy(used)} if used else {}), show.grid, fresh.items + mine)
+    from .director import keep_pinned
+    result = Show(track | ({"style_blocks": blocks} if blocks else {}) | ({"presets": copy.deepcopy(used)} if used else {}), show.grid, fresh.items + mine)
+    if result.track.get("staged_dynamics") is True:
+        from .dynamics import plan
+        plan(result, rig)
+    result = keep_pinned(show, result, rig)
+    if links := show.track.get("reprise_links"):
+        from .reprises import restore_links
+        result = restore_links(result, links)
+    return result
 
 
 def _recolor(painted: dict[str, FixtureState], colors: list[str]) -> None:
@@ -350,7 +362,9 @@ def autoloop_effect(ctx: Ctx) -> None:
     if ramp and item is not None and item.end_bar > item.start_bar:
         f = min(1.0, max(0.0, (ctx.bar - item.start_bar) / (item.end_bar - item.start_bar)))
         scale *= ramp[0] + (ramp[1] - ramp[0]) * f
+    reprise = ctx.params.get("reprise_levels") or {}
     for key, state in painted.items():
         if key in ctx.frame and (state.intensity > 0 or state.target is not None):
-            state.intensity *= scale
+            group = "pars" if key in PARS else "heads" if key in HEADS else "cob" if key.startswith("cob") else None
+            state.intensity *= scale * reprise.get(group, 1.0)
             ctx.frame[key] = state

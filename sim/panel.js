@@ -174,7 +174,8 @@ const pauseStart = {};
 function render(m) {
   $("bar").textContent = !m.playing ? "pauza" : m.looks_bar < 1 ? "start" : `takt ${Math.floor(m.looks_bar)}`;
   for (const [name, h] of Object.entries(status.holds)) {
-    const b = $(`h-${name}`), meter = b.querySelector(".meter");
+    const b = $(`h-${name}`); if (!b) continue;       // UV and the lasers: Występ has buttons for them
+    const meter = b.querySelector(".meter");
     b.classList.toggle("on", h.on);
     b.classList.toggle("wait", !h.on && h.pause_s > 0);
     let note = "", fill = 0;

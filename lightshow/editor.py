@@ -16,22 +16,28 @@ from __future__ import annotations
 
 import json
 import copy
+import hashlib
+import re
 import math
 import os
+from collections import OrderedDict
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from threading import Lock
 
+from . import curve as curves
 from .analysis import KINDS, Section, _manual_path, check_sections, save_manual, track_slug
 from .effects import COBS, PARS
-from .engine import CONTRAST
+from .engine import CONTRAST, fade_level, fades_home
 from .fragments import begin_later, load as load_fragment
-from .home_show import GROUPS as HOME_GROUPS, LOOKS, plan as home_plan, problem as home_problem
+from .home_show import GROUPS as HOME_GROUPS, LOOKS, TEMPOS, plan as home_plan, problem as home_problem
 from .generate import part_params, put_block, remake, styles
 from .mixer import GROUPS as LAMP_GROUPS
+from .moves import CYCLES, MOTIONS, PHASES, POSITIONS, SIZES
 from .palettes import PALETTES
 from .settings import FOGS, LASERS, NAMES
-from .show import FOG_MAX_SECONDS, LASER_MAX_BARS, STROBE_HOLD_SECONDS, Item, Show, by_agent, own_strobe, patient, save_show, validate
+from .show import BLINKS, FOG_MAX_SECONDS, HOLD_SECONDS, STROBE_MAX_HZ, Item, Show, by_agent, own_laser, own_strobe, patient, save_show, validate
 
 DEFAULT_LANES = [{"name": "Rec 1", "group": "heads"}, {"name": "Rec 2", "group": "colors"},
                  {"name": "Rec 3", "group": "accents"}, {"name": "Rec 4", "group": "par_colors"},
@@ -39,9 +45,8 @@ DEFAULT_LANES = [{"name": "Rec 1", "group": "heads"}, {"name": "Rec 2", "group":
                  {"name": "UV i dym", "group": "fx"},
                  {"name": "Dom", "group": "home"},          # Hue, Govee and the strips (home_show.py): no keys
                  {"name": "Jasność", "group": "fade"}]      # par_colors: keys 1-8, colors: the heads' (A-K); fade: no keys
-MIN_LENGTH = 1 / 16           # a tapped key records at least this much
-UV_MAX_BARS = 32           # UV may stay on for a whole break
-HOLD_MAX_BARS = 4          # a held accent (flash, blackout) lasts at most this long
+MIN_LENGTH = 1 / 16           # minimum for a key deliberately rounded to the beat grid
+FADE_GROUPS = [*LAMP_GROUPS, "home"]      # what a "Jasność" block dims
 UNDO_DEPTH = 50
 
 
@@ -57,6 +62,11 @@ def _palette(name, target):
             "label": name, "only": ["color"], "params": PALETTES[name] | {"palette": name, "target": target}}
 
 
+MOVE_NAMES = {"center": "CENTER", "dj": "DJ", "crossed": "CROSSED", "up": "UP", "down": "DOWN", "fan": "WACHLARZ", "decenter": "NA ZEWNĄTRZ",
+              "left": "LEWO", "right": "PRAWO"}
+MOVE_NAMES |= {"cross_fan": "KRZYŻOWE WIĄZKI", "pillar_pairs": "PIONOWE SŁUPY"}
+MOTION_NAMES = {"circle": "CIRCLE", "eight": "ÓSEMKA", "pan": "SKAN POZ.", "tilt": "SKAN PION", "wave": "FALA",
+                "stagger_sweep": "PRZELOT PARAMI"}
 MAX_FADER_PARTS = 5000        # of one group in one recording: a hand that never rests for ten minutes makes about 3000
 MIN_BARS = 1 / 64             # the shortest block (the timeline's MIN_ITEM)
 TOO_THIN = "blok trwa co najmniej 1/64 taktu"
@@ -73,6 +83,9 @@ ACTIONS = {
     "i": _move("PRAWO + SKAN POZ.", "right", "pan", cycle=1),
     **{key: _palette(name, "pars") for key, name in zip("12345678", PALETTES)},
     **{key: _palette(name, "heads") for key, name in zip("asdfghjk", PALETTES)},
+    **{key: {"group": "accents", "kind": "hold", "effect": "hit", "label": f"błysk głowy {index}", "parallel": True,
+             "params": {"fixtures": [f"head_{index}"], "color": "#ffffff", "level": 1.0, "single_head": f"head_{index}"}}
+       for index, key in enumerate("op09", 1)},
     "z": {"group": "accents", "kind": "hold", "effect": "hit", "label": "błysk COB",
           "params": {"fixtures": list(COBS), "color": "#ffffff", "level": 1.0}},
     "x": {"group": "accents", "kind": "hold", "effect": "hit", "label": "PAR-y na biało",
@@ -91,12 +104,8 @@ for _action in ACTIONS.values():
 
 
 def _hold_bars(effect: str, grid) -> float:
-    """How long a held key lasts at most, in bars."""
-    if effect == "strobe":
-        return STROBE_HOLD_SECONDS / grid.seconds_per_bar
-    if effect == "fog":
-        return FOG_MAX_SECONDS / grid.seconds_per_bar
-    return {"laser": LASER_MAX_BARS, "uv": UV_MAX_BARS}.get(effect, HOLD_MAX_BARS)
+    """How long a held key lasts at most, in bars: only so that a key whose release never came ends by itself."""
+    return (FOG_MAX_SECONDS if effect == "fog" else HOLD_SECONDS) / grid.seconds_per_bar
 
 
 def audition_item(key: str, bar: float, grid) -> tuple[Item, str, float | None]:
@@ -124,6 +133,8 @@ def _label(item: Item) -> str:
     if item.effect == "autoloop":
         return p["loop"]["name"]
     if item.effect == "fade":
+        if p.get("curve"):
+            return "Jasność, krzywa"
         a, b = round(p["from"] * 100), round(p["to"] * 100)
         return f"Jasność {a}%" if a == b else f"{'Ściemnianie' if a > b else 'Rozjaśnianie'} {a}–{b}%"
     if item.effect == "home":
@@ -161,7 +172,7 @@ def _write(file: Path, text: str) -> None:
 class Editor:
     def __init__(self, live):
         self.live = live
-        self.open: dict[tuple[str, str], tuple] = {}   # (path, lane) -> item, mode, punch, key, latest end allowed
+        self.open: dict[tuple[str, str], tuple] = {}   # (path, lane) -> item, mode, punch, key, latest end, minimum length
         self.history: dict[str, list] = {}             # what Cofnij goes back to, and what Ponów brings back
         self.future: dict[str, list] = {}
         self._future_kept: list = []
@@ -169,6 +180,8 @@ class Editor:
         self._step: str | None = None                  # the track whose change was announced (_snapshot) and is not saved yet
         self.seen: dict[str, str | None] = {}          # path -> the version of the agent's proposal the page shows
         self.clipboard: dict | None = None             # copied blocks: items, their lanes' groups, the bar they count from
+        self._director_previews: OrderedDict = OrderedDict()
+        self._director_preview_lock = Lock()
 
     # ---- the show being edited
     def show(self, path: str) -> Show:
@@ -399,20 +412,25 @@ class Editor:
             raise EditorError(f"nie ma ścieżki „{lane}”")
         if lanes[lane]["group"] != action["group"]:
             raise EditorError(f"ścieżka {lane} nagrywa {lanes[lane]['group']}, a ten klawisz to {action['group']}")
+        slot = f"{lane}\0{key}" if action.get("parallel") else lane
+        if not math.isfinite(bar) or not math.isfinite(quantize) or not 0 <= quantize <= 4:
+            raise EditorError("błędny czas lub siatka nagrania")
         if quantize:
             bar = 1.0 + round((bar - 1.0) * 4 / quantize) * quantize / 4
+        if down and not 1 <= bar < self._end(show):
+            raise EditorError("nagranie musi mieścić się w utworze")
         if not down:
             if action["kind"] == "hold":
-                opened = self.open.get((path, lane))
+                opened = self.open.get((path, slot))
                 if opened and opened[3] == key and opened[0] in self.show(path).items:
-                    self._close(path, lane, min(bar, punch[1]) if punch else bar)
+                    self._close(path, slot, min(bar, punch[1]) if punch else bar)
             return None
         if punch and not punch[0] <= bar < punch[1]:
             return None
         self._snapshot(path, show, take)
-        ended = (path, lane) in self.open
+        ended = (path, slot) in self.open
         if ended:
-            self._close(path, lane, bar, save=False)
+            self._close(path, slot, bar, save=False)
         end = punch[1] if punch else self._end(show)
         if action["kind"] == "hold":
             # Held from the first moment within the limits: a key never released (window lost focus,
@@ -421,8 +439,10 @@ class Editor:
             end = min(end, cap)
         else:
             cap = float("inf")
-        item = Item("reczne", action["effect"], bar, max(end, bar + MIN_LENGTH),
-                    copy.deepcopy(action["params"]) | {"lane": lane, "label": action["label"]}
+        params = copy.deepcopy(action["params"])
+        shortest = MIN_LENGTH if quantize else max(MIN_BARS, 0.045 / show.grid.seconds_per_bar)
+        item = Item("reczne", action["effect"], bar, end,
+                    params | {"lane": lane, "label": action["label"]}
                     | ({"only": action["only"]} if "only" in action else {}))
         refused = self._add(show, item, set(validate(show, self.live.rig)))
         if refused:
@@ -430,7 +450,7 @@ class Editor:
             if ended:
                 self._save(path, show)              # the block before it did end here: the file must say so too
             raise EditorError(refused)
-        self.open[(path, lane)] = (item, mode, punch, key, cap)
+        self.open[(path, slot)] = (item, mode, punch, key, cap, shortest)
         self._save(path, show)
         return item
 
@@ -462,12 +482,12 @@ class Editor:
         """Forget unfinished items of a track (its show was reloaded)."""
         self.open = {k: v for k, v in self.open.items() if not _same(k[0], path)}
 
-    def _close(self, path: str, lane: str, bar: float, save: bool = True) -> None:
-        item, mode, punch, _, cap = self.open.pop((path, lane))
+    def _close(self, path: str, slot: str, bar: float, save: bool = True) -> None:
+        item, mode, punch, _, cap, shortest = self.open.pop((path, slot))
         show = self.show(path)
         if item not in show.items:                   # deleted or reloaded meanwhile
             return
-        item.end_bar = min(max(bar, item.start_bar + MIN_LENGTH), cap)
+        item.end_bar = min(max(bar, item.start_bar + shortest), cap)
         if punch:
             item.end_bar = min(item.end_bar, punch[1])
         before = set(validate(Show(show.track, show.grid, [i for i in show.items if i is not item]), self.live.rig))
@@ -478,7 +498,7 @@ class Editor:
                 self._save(path, show)
             raise EditorError(new[0])
         if mode == "replace":
-            self._clear(show, lane, item)
+            self._clear(show, item.params["lane"], item)
         if save:
             self._save(path, show)
 
@@ -491,11 +511,13 @@ class Editor:
                     or other.end_bar <= a or other.start_bar >= b:
                 out.append(other)
                 continue
+            if keep.params.get("single_head") and other.params.get("single_head") != keep.params["single_head"]:
+                out.append(other)
+                continue
             if other.start_bar < a:
-                out.append(Item(other.layer, other.effect, other.start_bar, a, copy.deepcopy(other.params)))
+                out.append(Item(other.layer, other.effect, other.start_bar, a, Editor._part(other, other.start_bar, a)))
             if other.end_bar > b:
-                out.append(Item(other.layer, other.effect, b, other.end_bar,
-                                begin_later(copy.deepcopy(other.params), b - other.start_bar)))
+                out.append(Item(other.layer, other.effect, b, other.end_bar, Editor._part(other, b, other.end_bar)))
         show.items[:] = out
 
     @staticmethod
@@ -525,9 +547,9 @@ class Editor:
 
     @staticmethod
     def _taken(item: Item) -> None:
-        """A strobe the owner moves, stretches or cuts is their from now on, whoever made it; so is a block of an agent
-        that they correct: the agent's next proposal does not take it away."""
-        if by_agent(item) or item.effect == "strobe" and not own_strobe(item):
+        """A strobe or a laser the owner moves, stretches or cuts is theirs from now on, whoever made it; so is a block of
+        an agent that they correct: the agent's next proposal does not take it away."""
+        if by_agent(item) or item.effect == "strobe" and not own_strobe(item) or item.effect == "laser" and not own_laser(item):
             item.params = item.params | {"own": True}
 
     def move_item(self, path: str, index: int, start: float, end: float) -> None:
@@ -575,9 +597,11 @@ class Editor:
         params = begin_later(part_params(item, start, end), start - item.start_bar)
         if item.effect == "fade":
             a, b = params["from"], params["to"]
-            level = lambda bar: round(a + (b - a) * (bar - item.start_bar) / (item.end_bar - item.start_bar), 6)
-            params["from"] = a if start == item.start_bar else level(start)
-            params["to"] = b if end == item.end_bar else level(end)
+            params["from"] = a if start == item.start_bar else round(fade_level(item, start), 6)
+            params["to"] = b if end == item.end_bar else round(fade_level(item, end), 6)
+        if params.get("curve"):
+            length = item.end_bar - item.start_bar
+            params["curve"] = curves.part(params["curve"], (start - item.start_bar) / length, (end - item.start_bar) / length)
         return params
 
     @staticmethod
@@ -763,6 +787,7 @@ class Editor:
             return set(self.live.rig.fixtures) if lamps == "*" else set(lamps)
         for other in show.items:
             if other is item or other.layer != item.layer or other.effect == "blackout" or item.effect == "blackout" \
+                    or (other.effect == "stage_scene") != (item.effect == "stage_scene") \
                     or (other.effect == "fade") != (item.effect == "fade") \
                     or not item.start_bar <= other.start_bar <= at < other.end_bar:
                 continue
@@ -814,7 +839,7 @@ class Editor:
             raise EditorError(TOO_THIN)
         self._inside(show, start, end)
         lane = next(l["name"] for l in show.track["lanes"] if l["group"] == "fade")
-        params = self._fade_params(level_from, level_to, list(LAMP_GROUPS) if groups is None else groups)
+        params = self._fade_params(level_from, level_to, FADE_GROUPS if groups is None else groups)
         self._snapshot(path, show)
         show.items.append(Item("reczne", "fade", float(start), float(end), params | {"lane": lane}))
         self._save(path, show)
@@ -878,13 +903,12 @@ class Editor:
             if group not in groups or item.end_bar <= a or item.start_bar >= b:
                 out.append(item)
                 continue
-            x, y, s, e = item.params["from"], item.params["to"], item.start_bar, item.end_bar
-            at = lambda bar: round(x + (y - x) * (bar - s) / (e - s), 6)
+            s, e = item.start_bar, item.end_bar
             left, right = max(a, s), min(b, e)
             for start, end, lamps in ((s, left, groups), (left, right, [g for g in groups if g != group]), (right, e, groups)):
                 if lamps and end - start >= MIN_BARS - 1e-9:
                     out.append(Item(item.layer, "fade", start, end,
-                                    copy.deepcopy(item.params) | {"from": at(start), "to": at(end), "groups": list(lamps)}))
+                                    Editor._part(item, start, end) | {"groups": list(lamps), "home": fades_home(item)}))
         show.items[:] = out
 
     def set_fade(self, path: str, index: int, level_from: float | None = None, level_to: float | None = None,
@@ -898,9 +922,12 @@ class Editor:
             raise EditorError("nic do zmiany: podaj początek, koniec albo lampy")
         p = item.params
         params = self._fade_params(p["from"] if level_from is None else level_from,
-                                   p["to"] if level_to is None else level_to, p["groups"] if groups is None else groups)
+                                   p["to"] if level_to is None else level_to,
+                                   [*p["groups"], *["home"] * fades_home(item)] if groups is None else groups)
         self._snapshot(path, show)
         p.update(params)
+        if level_from is not None or level_to is not None:
+            p.pop("curve", None)                      # straight again, from this level to that one
         self._taken(item)
         self._save(path, show)
 
@@ -909,9 +936,118 @@ class Editor:
         for value in (a, b):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
                 raise EditorError("jasność: od 0 do 100%")
-        if not isinstance(groups, list) or not groups or any(g not in list(LAMP_GROUPS) for g in groups):
-            raise EditorError("wybierz co najmniej jedne lampy: głowy, PAR-y albo COB")
-        return {"from": round(float(a), 3), "to": round(float(b), 3), "groups": [g for g in LAMP_GROUPS if g in groups]}
+        if not isinstance(groups, list) or not groups or any(g not in FADE_GROUPS for g in groups):
+            raise EditorError("wybierz co najmniej jedne lampy: głowy, PAR-y, COB albo Dom")
+        return {"from": round(float(a), 3), "to": round(float(b), 3), "groups": [g for g in FADE_GROUPS if g in groups], "home": "home" in groups}
+
+    def tune(self, path: str, index: int, changes: dict) -> None:
+        """What a block may have: "curve" (its strength from start to end; None: even); a strobe or a flash also "hz",
+        "color", "lamps"; a laser "blink" (in bars; None: steady) and "laser"; a movement "move"; a colour block "colors"."""
+        show = self.show(path)
+        item = show.items[self._index(show, index)]
+        allowed = {"strobe": ("curve", "hz", "color", "lamps", "timing"), "hit": ("curve", "color", "lamps"),
+                   "laser": ("blink", "laser", "look", "laser_only", "dark_lead"), "move": ("curve", "move", "gobo"),
+                   "spot": ("gobo",), "circle": ("gobo",),
+                   "palette": ("curve", "colors")}.get(item.effect, ("curve",) if item.effect in curves.EFFECTS else ())
+        if item.layer == "auto" and item.effect not in ("strobe", "laser", "hit"):
+            raise EditorError("to gra automat: krzywą jego jasności daje klocek na ścieżce Jasność")
+        if not changes or any(k not in allowed for k in changes):
+            raise EditorError("tego nie da się ustawić w tym klocku")
+        plain = {k: v for k, v in changes.items() if k in ("curve", "hz", "blink", "color", "laser")}
+        params = {k: v for k, v in (item.params | copy.deepcopy(plain)).items() if v is not None or k not in plain}
+        params |= self._tuned(item, changes)
+        if changes.get("curve") is not None and (wrong := curves.problem(changes["curve"])):
+            raise EditorError(wrong)
+        if "hz" in changes and not 1 <= self._number(changes["hz"], "tempo stroboskopu") <= STROBE_MAX_HZ:
+            raise EditorError(f"stroboskop: od 1 do {STROBE_MAX_HZ:g} błysków na sekundę")
+        heard = None
+        if "timing" in changes:
+            timing = changes["timing"]
+            if timing not in ("hz", "music"):
+                raise EditorError("strobo: do muzyki albo stałe Hz")
+            if timing == "music":
+                from .beats import load
+                heard = show.track.get("beats") or load(self.live.analysis_dir, path, show.grid)
+                if heard is None:
+                    self.live.read_audio(path)
+                    raise EditorError("Trwa analiza dźwięku. Włącz „Do muzyki”, gdy skończy się ładowanie.")
+                params["timing"] = timing
+            else:
+                params["timing"] = "hz"
+        if changes.get("blink") is not None and changes["blink"] not in BLINKS:
+            raise EditorError("miganie lasera: od 2 taktów do 1/16 taktu")
+        if "look" in changes:
+            from .optics import laser_presets
+            look = changes["look"]
+            if look is not None and look not in [p["id"] for p in laser_presets(self.live.cal, params["laser"])]:
+                raise EditorError("wybierz zapisany preset tego lasera")
+            params["look"] = look
+        if "laser_only" in changes:
+            if type(changes["laser_only"]) is not bool:
+                raise EditorError("Tylko lasery: włącz lub wyłącz")
+            if changes["laser_only"]:
+                params["laser_only"] = True
+            else:
+                params.pop("laser_only", None)
+        if "dark_lead" in changes:
+            lead = changes["dark_lead"]
+            if type(lead) is not int or lead not in (0, 1, 2, 4):
+                raise EditorError("wygaszenie przed laserem: od razu albo 1, 2 lub 4 sekundy wcześniej")
+            params["dark_lead"] = lead
+        if "gobo" in changes:
+            from .optics import GOBOS
+            gobo = "open" if changes["gobo"] is None else changes["gobo"]
+            if not isinstance(gobo, str) or gobo not in GOBOS:
+                raise EditorError("wybierz wzór gobo")
+            params["gobo"] = gobo
+        if item.effect == "fade" and params.get("curve"):
+            params |= {"from": round(params["curve"][0][1], 3), "to": round(params["curve"][-1][1], 3)}
+        self._snapshot(path, show)
+        if heard is not None:
+            show.track["beats"] = heard
+        item.params = params
+        self._taken(item)
+        self._save(path, show)
+
+    def _tuned(self, item: Item, changes: dict) -> dict:
+        """The rest of `tune`: what is kept in the block in another way than the page says it."""
+        colour = lambda c: isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c)
+        out = {}
+        if "color" in changes and not colour(changes["color"]):
+            raise EditorError("zły kolor")
+        if "lamps" in changes:
+            groups = changes["lamps"]
+            if not isinstance(groups, list) or not groups or any(g not in LAMP_GROUPS for g in groups):
+                raise EditorError("wybierz co najmniej jedne lampy: głowy, PAR-y albo COB")
+            existing_heads = [key for key in item.params["fixtures"] if key in LAMP_GROUPS["heads"]]
+            out["fixtures"] = [key for g in LAMP_GROUPS if g in groups for key in (
+                existing_heads if g == "heads" and len(existing_heads) == 1 else LAMP_GROUPS[g])]
+        if "laser" in changes:
+            fixture = self.live.rig.fixtures.get(changes["laser"]) if isinstance(changes["laser"], str) else None
+            if fixture is None or fixture.kind != "laser":
+                raise EditorError("nie ma takiego lasera")
+            out["label"] = NAMES.get(changes["laser"], changes["laser"])
+            if changes["laser"] != item.params["laser"]:
+                out["look"] = None
+        if "colors" in changes:
+            wanted = changes["colors"]
+            if not isinstance(wanted, list) or not 1 <= len(wanted) <= 4 or not all(colour(c) for c in wanted):
+                raise EditorError("kolory klocka: od jednego do czterech")
+            out |= {"par_colors": [wanted[n % len(wanted)] for n in range(len(LAMP_GROUPS["pars"]))],
+                    "head_colors": [wanted[n % len(wanted)] for n in range(len(LAMP_GROUPS["heads"]))],
+                    "palette": "własne", "label": "własne kolory"}
+        if "move" in changes:
+            from .moves import check
+            wanted = changes["move"]
+            if not isinstance(wanted, dict) or not wanted or any(k not in ("position", "motion", "cycle", "size", "phase") for k in wanted):
+                raise EditorError("ruch głów: pozycja, ruch, tempo, wielkość albo kolejność")
+            try:
+                check({k: item.params[k] for k in ("position", "motion", "cycle", "step", "phase", "size", "level", "color") if k in item.params} | wanted)
+            except ValueError as error:
+                raise EditorError(str(error))
+            full = item.params | wanted
+            out |= wanted | {"label": MOVE_NAMES[full["position"]] + (f" + {MOTION_NAMES[full['motion']]}" if full["motion"] != "stop" else "")}
+        return out
 
     # ---- "Dom": blocks for the home lamps
     def add_home(self, path: str, start: float, end: float, look: str = "wave", lamps: list | None = None,
@@ -962,14 +1098,14 @@ class Editor:
         self._save(path, show)
 
     def set_home(self, path: str, index: int, changes: dict) -> None:
-        """Change a block for the home lamps: "look", "lamps", "colors" (None: the show's), "level"."""
+        """Change a block for the home lamps: "look", "lamps", "colors" (None: the show's), "level", "tempo" (None: its own)."""
         show = self.show(path)
         item = show.items[self._index(show, index)]
         if item.effect != "home":
             raise EditorError("to nie jest klocek świateł domowych")
-        changes = {k: v for k, v in changes.items() if k in ("look", "lamps", "colors", "level")}
+        changes = {k: v for k, v in changes.items() if k in ("look", "lamps", "colors", "level", "tempo")}
         if not changes:
-            raise EditorError("nic do zmiany: podaj efekt, światła, kolory albo jasność")
+            raise EditorError("nic do zmiany: podaj efekt, światła, kolory, tempo albo jasność")
         params = self._home_params(item.params | changes)
         self._snapshot(path, show)
         item.params = params
@@ -1000,7 +1136,24 @@ class Editor:
     def _index(show: Show, index: int) -> int:
         if not isinstance(index, int) or not 0 <= index < len(show.items):
             raise EditorError("nie ma takiego elementu")
+        if "director_scope" in show.items[index].params:
+            raise EditorError("ten klocek pochodzi z korekty odcinka. Użyj „Wariant odcinka” lub „Dostosuj drop” w sekcji")
         return index
+
+    def hear_sections(self, path: str) -> None:
+        """The parts worked out again from the sound of the track."""
+        from .analysis import heard_sections
+        from .audio import load_energy
+        from .vdj_db import find
+        track = find(self.live.tracks, path)
+        energy = load_energy(self.live.analysis_dir, track) if track is not None else None
+        if energy is None:
+            self.live.read_audio(path)
+            raise EditorError("dopiero słucham tego utworu: spróbuj za kilka sekund")
+        sections = heard_sections(track, energy)
+        if not sections:
+            raise EditorError("w tym utworze nie słychać wyraźnej przerwy w basie: sekcje zostają, jak były")
+        self.set_sections(path, sections)
 
     def set_sections(self, path: str, sections: list[Section]) -> None:
         try:
@@ -1046,6 +1199,13 @@ class Editor:
             show.track["beats"] = beats
         if not hold:
             self._save(path, show)
+
+    def set_dynamics(self, path: str, enabled: bool) -> None:
+        if type(enabled) is not bool:
+            raise EditorError("wybierz, czy włączyć reżyserię dynamiki")
+        show = self.show(path)
+        if (show.track.get("staged_dynamics") is True) != enabled:
+            self._regenerate(path, self._sections(show), None, dynamics=enabled)
 
     def set_contrast(self, path: str, value, hold: bool = False) -> None:
         """The "Kontrast" slider, 0..1: how much darker the automation's quiet moments are. `hold`: still being dragged."""
@@ -1103,18 +1263,304 @@ class Editor:
         blocks = [b | {"style": new(b["style"])} for b in show.track.get("style_blocks") or []]
         self._regenerate(path, self._sections(show), new(show.track.get("style")), blocks, {name})
 
+    def _director_range(self, show: Show, start, end) -> tuple[float, float]:
+        a = round(self._number(start, "początek odcinka") * 16) / 16
+        b = round(self._number(end, "koniec odcinka") * 16) / 16
+        if not 1 <= a < b <= self._end(show):
+            raise EditorError("wybierz odcinek między pierwszym i ostatnim taktem")
+        return a, b
+
+    def _director_save(self, path: str, show: Show, changed: Show, sections=None) -> None:
+        if any(p == path for p, _ in self.open):
+            raise EditorError("najpierw zakończ otwarte nagranie")
+        errors = set(validate(changed, self.live.rig)) - set(validate(show, self.live.rig))
+        if errors:
+            raise EditorError(sorted(errors)[0])
+        self._snapshot(path, show)
+        track = dict(changed.track)
+        show.items[:] = changed.items
+        show.track.clear()
+        show.track.update(track)
+        self._save(path, show)
+        if sections is not None:
+            try:
+                save_manual(self.live.analysis_dir, path, sections)
+            except OSError as error:
+                self.undo(path)
+                self.future[path] = self._future_kept
+                raise EditorError(not_saved(error)) from error
+
+    def director_pin(self, path: str, data: dict) -> dict:
+        from .director import PIN_FIELD, keys_for
+        show = self.show(path)
+        a, b = self._director_range(show, data.get("start"), data.get("end"))
+        group = data.get("group", "scene")
+        keys_for(self.live.rig, group)
+        entry = {"start": a, "end": b, "group": group}
+        pins = list(show.track.get(PIN_FIELD, []))
+        remove = data.get("remove", False) is True
+        was = data.get("was")
+        if was is not None:
+            if was not in pins:
+                raise EditorError("tego przypięcia już nie ma")
+            pins.remove(was)
+        if remove:
+            if entry in pins:
+                pins.remove(entry)
+            elif was is None:
+                raise EditorError("tego przypięcia już nie ma")
+        elif entry not in pins:
+            pins.append(entry)
+        if len(pins) > 64:
+            raise EditorError("w jednym utworze mieszczą się 64 przypięcia")
+        if pins != show.track.get(PIN_FIELD, []):
+            self._director_save(path, show, Show(show.track | {PIN_FIELD: pins}, show.grid, list(show.items)))
+        return {"pins": pins}
+
+    @staticmethod
+    def _director_token(show: Show, changed: Show, revisions=()) -> str:
+        def pack(value):
+            return {"track": value.track, "items": [asdict(item) for item in value.items]}
+        raw = json.dumps([pack(show), pack(changed), revisions], sort_keys=True, default=str)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def _director_compare(self, path: str, data: dict, show: Show, changed: Show, *, sections=None, revisions=(), **extra) -> dict:
+        action = data.get("action", "preview")
+        token = self._director_token(show, changed, revisions)
+        if action == "apply":
+            if data.get("token") != token:
+                raise EditorError("pokaz lub ustawienia się zmieniły. Obejrzyj świeży podgląd")
+            self._director_save(path, show, changed, sections)
+            with self._director_preview_lock:
+                self._director_previews.pop((path, token), None)
+            return extra
+        if action != "preview":
+            raise EditorError("najpierw obejrzyj wariant, potem go przyjmij")
+        errors = set(validate(changed, self.live.rig)) - set(validate(show, self.live.rig))
+        if errors:
+            raise EditorError(sorted(errors)[0])
+        bar = self._number(data.get("bar"), "miejsce podglądu")
+        if not 1 <= bar < self._end(show):
+            raise EditorError("podgląd musi mieścić się w utworze")
+
+        frames = {"before": self._director_frame(show, bar), "after": self._director_frame(changed, bar)}
+        with self._director_preview_lock:
+            key = path, token
+            self._director_previews[key] = (copy.deepcopy(show), copy.deepcopy(changed))
+            self._director_previews.move_to_end(key)
+            if len(self._director_previews) > 4:
+                self._director_previews.popitem(last=False)
+        return {"token": token, "bar": bar, **frames, **extra}
+
+    def _director_frame(self, show, bar):
+        import base64
+        from .engine import render, to_dmx
+
+        states = render(show, self.live.rig, show.grid.seconds_at(bar))
+        home = self.live.home_show.shine(show, bar)
+        return {"dmx": base64.b64encode(to_dmx(states, self.live.rig, self.live.sim_cal)).decode(),
+                **self.live.preview_ambient(states, home)}
+
+    def director_preview(self, path: str, token: str, which: str, bar: float) -> dict:
+        """Render either isolated snapshot at the caller's playback position."""
+        if which not in ("before", "after"):
+            raise EditorError("wybierz obecny pokaz albo nowy wariant")
+        with self._director_preview_lock:
+            pair = self._director_previews.get((path, token))
+        if pair is None:
+            raise EditorError("podgląd wygasł. Kliknij Porównaj ponownie")
+        bar = self._number(bar, "miejsce podglądu")
+        show = pair[which == "after"]
+        if not 1 <= bar < self._end(show):
+            raise EditorError("podgląd musi mieścić się w utworze")
+        return {"bar": bar, **self._director_frame(show, bar)}
+
+    def director_variant(self, path: str, data: dict) -> dict:
+        from .director import local_change
+        show = self.show(path)
+        a, b = self._director_range(show, data.get("start"), data.get("end"))
+        group = data.get("group", "scene")
+        style = data.get("style")
+        if style not in [*styles(), *(show.track.get("presets") or {})]:
+            raise EditorError("wybierz znany styl wariantu")
+        sections = self._sections(show)
+        if not sections:
+            raise EditorError("ten pokaz nie ma sekcji")
+        start, end = max(1, math.floor(a)), min(sections[-1].end_bar, math.ceil(b))
+        blocks = put_block(show.track.get("style_blocks") or [], {"start_bar": start, "end_bar": end, "style": style})
+        fresh = remake(show, sections, self.live.rig, self.live.autoloops.bank, blocks=blocks)
+        # A local variant is represented by scoped blocks, not a whole-track style change.
+        generated = Show(dict(show.track), show.grid, fresh.items)
+        changed = local_change(show, generated, self.live.rig, a, b, group)
+        return self._director_compare(path, data, show, changed)
+
+    def director_drop(self, path: str, data: dict) -> dict:
+        from .director import local_change
+        show = self.show(path)
+        sections = self._sections(show)
+        start = math.floor(self._number(data.get("start"), "początek dropu") + 0.5)
+        length = math.floor(self._number(data.get("length", 8), "długość dropu") + 0.5)
+        end = start + length
+        if not sections or not 1 <= start < end <= sections[-1].end_bar:
+            raise EditorError("drop musi mieć co najmniej takt i mieścić się w utworze")
+        old_start = data.get("old_start")
+        if old_start is not None:
+            old_start = self._number(old_start, "poprzedni początek dropu")
+        old = next((s for s in sections if s.kind == "drop" and s.start_bar == old_start), None)
+        if old_start is not None and old is None:
+            raise EditorError("tego dropu już nie ma")
+        if any(s.kind == "drop" and s is not old and s.start_bar < end and start < s.end_bar for s in sections):
+            raise EditorError("wybrany odcinek nachodzi na inny drop")
+        affected = [s for s in sections if s.start_bar < end and start < s.end_bar or s is old]
+        if len(affected) > (3 if old else 1):
+            raise EditorError("skróć odcinek, żeby zachować sąsiednie sekcje")
+        if old is not None and (start > old.end_bar or end < old.start_bar):
+            raise EditorError("przenieś drop bliżej jego obecnego miejsca")
+        new = []
+        for index, s in enumerate(sections):
+            if s is old:
+                if s.start_bar < start:
+                    prior = sections[index - 1].kind if index else "groove"
+                    new.append(Section("groove" if prior == "drop" else prior, s.start_bar, min(start, s.end_bar)))
+                if end < s.end_bar:
+                    following = sections[index + 1].kind if index + 1 < len(sections) else "groove"
+                    new.append(Section("groove" if following == "drop" else following, max(end, s.start_bar), s.end_bar))
+            elif s not in affected:
+                new.append(s)
+            else:
+                if s.start_bar < start:
+                    new.append(Section(s.kind, s.start_bar, start))
+                if end < s.end_bar:
+                    new.append(Section(s.kind, end, s.end_bar))
+        new.append(Section("drop", start, end))
+        new.sort(key=lambda s: s.start_bar)
+        check_sections(new)
+        # The marker is a whole bar; the amount of surrounding light to redecorate can be finer.
+        before = self._number(data.get("before", 1), "odcinek przed dropem")
+        after = self._number(data.get("after", 2), "odcinek po wejściu")
+        if not 0 <= before <= 8 or not 0.25 <= after <= 16:
+            raise EditorError("przed dropem: od 0 do 8 taktów, po wejściu: od 1/4 do 16")
+        fresh = remake(show, new, self.live.rig, self.live.autoloops.bank)
+        new_sections = list(fresh.track["sections"])
+        a, b = max(1, start - before), min(end, start + after)
+        previous = (max(1, old.start_bar - max(1, before)), min(old.end_bar, old.start_bar + max(1, after)), old.start_bar) if old and old.start_bar != start else None
+        if show.track.get("staged_dynamics") is True:
+            local_before = max(4, before)
+            a = max(1, start - local_before)
+            if previous is not None:
+                previous = (max(1, old.start_bar - local_before), previous[1], previous[2])
+        windows = [[a, b], *([list(previous[:2])] if previous else [])]
+        track = show.track | {"sections": new_sections,
+                              "director_home_sections": show.track.get("director_home_sections", show.track["sections"]),
+                              "director_beat_sections": [*show.track.get("director_beat_sections", []),
+                                                         [windows, new_sections]]}
+        if old is not None and old.start_bar != start and track.get("reprise_links"):
+            # A local marker edit should not reshape distant drops just to maintain a link.
+            groups = [[x for x in group if x != old.start_bar] for group in track["reprise_links"]]
+            track["reprise_links"] = [group for group in groups if len(group) >= 2]
+        changed = local_change(show, Show(track, show.grid, fresh.items), self.live.rig,
+                               a, b, "scene", previous=previous)
+        # The automation's lasers belong to the drop: they go where it goes. The owner's own stay where he put them.
+        low, high = min(start, old.start_bar if old else start), max(end, old.end_bar if old else end)
+        here = lambda i: i.layer == "auto" and i.effect == "laser" and not own_laser(i) and low <= i.start_bar < high
+        changed = Show(changed.track, changed.grid, [i for i in changed.items if not here(i)] + [i for i in fresh.items if here(i)])
+        return self._director_compare(path, data, show, changed, sections=new, start=start, end=end)
+
+    def director_reprises(self, path: str, data: dict) -> dict:
+        from .hearing import load_heard
+        from .reprises import stage_reprises
+        from .vdj_db import find
+        show = self.show(path)
+        track = find(self.live.tracks, path)
+        heard = load_heard(self.live.analysis_dir, track) if track is not None else None
+        if heard is None:
+            if track is not None and self.live.read_melody(path) == "pending":
+                return {"pending": True}
+            raise EditorError("nie udało się odczytać melodii. Sprawdź dostęp do utworu")
+        changed, groups = stage_reprises(show, heard)
+        if not groups:
+            raise EditorError("brak podobnych dropów z automatyką dostępną do zmiany")
+        return self._director_compare(path, data, show, changed, groups=groups)
+
+    def director_link(self, path: str, data: dict) -> dict:
+        from .reprises import linked_reprises
+
+        show = self.show(path)
+        drops = data.get("drops")
+        if not isinstance(drops, list) or not 2 <= len(drops) <= len(show.track.get("sections", [])):
+            raise EditorError("zaznacz co najmniej dwa dropy")
+        starts = {self._number(value, "początek dropu") for value in drops}
+        available = {section.start_bar for section in self._sections(show) if section.kind == "drop"}
+        if len(starts) < 2 or not starts <= available:
+            raise EditorError("zaznacz co najmniej dwa różne dropy z tego pokazu")
+        changed, groups = linked_reprises(show, starts)
+        return self._director_compare(path, data, show, changed, groups=groups)
+
+    def _transition_file(self) -> Path:
+        return Path(self.live.shows_dir).parent / "szablony-przejsc.json"
+
+    def transition_templates(self) -> dict:
+        from . import transition_templates as templates
+
+        return {"templates": [templates.summary(t) for t in templates.read(self._transition_file())]}
+
+    def _transition_range(self, show: Show, data: dict) -> tuple[float, float, float]:
+        start, drop, end = (self._number(data.get(key), label) for key, label in
+                            (("start", "początek"), ("drop", "wejście dropu"), ("end", "koniec")))
+        self._inside(show, start, end)
+        if drop - start < MIN_BARS or end - drop < MIN_BARS:
+            raise EditorError("wejście dropu musi być między początkiem i końcem przejścia")
+        return start, drop, end
+
+    def save_transition_template(self, path: str, data: dict) -> dict:
+        from . import transition_templates as templates
+
+        show = self.show(path)
+        if any(_same(p, path) for p, _ in self.open):
+            raise EditorError("najpierw zakończ otwarte nagranie")
+        start, drop, end = self._transition_range(show, data)
+        template, skipped = templates.capture(show, self.live.rig, data.get("name"), start, drop, end, self._part)
+        file = self._transition_file()
+        saved = templates.read(file)
+        if any(t["name"].casefold() == template["name"].casefold() for t in saved):
+            raise EditorError("szablon o tej nazwie już istnieje")
+        _write(file, json.dumps({"version": 1, "templates": [*saved, template]}, ensure_ascii=False, indent=1) + "\n")
+        return {"template": templates.summary(template), "skipped": skipped}
+
+    def apply_transition_template(self, path: str, data: dict) -> dict:
+        from . import transition_templates as templates
+
+        show = self.show(path)
+        if any(lane.get("solo") for lane in show.track["lanes"]):
+            raise EditorError("wyłącz Solo ścieżek, żeby zobaczyć pełne przejście")
+        start, drop, end = self._transition_range(show, data)
+        template = next((t for t in templates.read(self._transition_file()) if t["id"] == data.get("template")), None)
+        if template is None:
+            raise EditorError("wybierz zapisany szablon przejścia")
+        changed, inserted, skipped, missing = templates.fit(template, show, self.live.rig, start, drop, end, self._part,
+                                                             MIN_BARS, DEFAULT_LANES)
+        if not inserted:
+            if missing:
+                raise EditorError("brakuje pasujących fragmentów SoundSwitcha z tego szablonu")
+            raise EditorError("brak miejsca na klocki szablonu w tym zakresie: chronią go istniejące klocki lub przypięcia")
+        # A separately edited fragment would show different light from the approved frame.
+        return self._director_compare(path, data, show, changed, revisions=templates.fragment_revisions(template["items"]),
+                                      inserted=inserted, skipped=skipped, missing=missing)
+
     @staticmethod
     def _sections(show: Show) -> list[Section]:
         return [Section(s["kind"], s["start_bar"], s["end_bar"]) for s in show.track.get("sections", [])]
 
-    def _regenerate(self, path: str, sections: list[Section], style: str | None, blocks: list[dict] | None = None, refresh=()) -> None:
+    def _regenerate(self, path: str, sections: list[Section], style: str | None, blocks: list[dict] | None = None,
+                    refresh=(), *, dynamics: bool | None = None) -> None:
         show = self.show(path)
         self._snapshot(path, show)
         style = style or show.track.get("style", "bigroom")
         if style not in [*styles(), *(show.track.get("presets") or {})]:
             style = "bigroom"
         try:
-            fresh = remake(show, sections, self.live.rig, self.live.autoloops.bank, style, blocks, refresh)
+            source = show if dynamics is None else Show(show.track | {"staged_dynamics": dynamics}, show.grid, show.items)
+            fresh = remake(source, sections, self.live.rig, self.live.autoloops.bank, style, blocks, refresh)
         except ValueError as error:                        # e.g. none of your patterns suits this tempo
             self._cancel(path)
             raise EditorError(str(error))
@@ -1134,24 +1580,49 @@ class Editor:
         show = self.show(path)
         bars = int(self._end(show)) - 1
         from .presets import everything
+        from .optics import GOBOS, gobo_value, laser_presets
         now, own = everything(), show.track.get("presets") or {}
         return {"presets": list(now), "presets_changed": [n for n, spec in own.items() if now.get(n, spec) != spec],
                 "path": path, "name": Path(path.replace("\\", "/")).name, "bpm": round(show.grid.bpm, 2),
                 "first_beat": show.grid.first_beat, "heard_grid": self.live.music.about(path) if self.live.music else None, "bars": bars, "style": show.track.get("style"),
                 "styles": styles(), "style_blocks": show.track.get("style_blocks") or [], "sections": show.track.get("sections", []),
+                "director_pins": show.track.get("director_pins", []), "staged_dynamics": show.track.get("staged_dynamics") is True,
+                "reprise_links": show.track.get("reprise_links", []),
                 "lanes": show.track["lanes"], "auto_mute": bool(show.track.get("auto_mute")),
                 "items": [{"id": n, "layer": i.layer, "effect": i.effect, "start": i.start_bar, "end": i.end_bar,
                            "lane": i.params.get("lane", "AUTO" if i.layer == "auto" else None), "label": _label(i),
                            "solo": bool(i.params.get("solo")), "gain": i.params.get("gain", 1.0),
                            "own": i.layer == "reczne" and bool(i.params.get("only")),
                            "lamps": self._lamps(i)}
-                          | ({k: i.params[k] for k in ("from", "to", "groups")} if i.effect == "fade" else {})
+                          | ({"director_scope": i.params["director_scope"]} if "director_scope" in i.params else {})
+                          | ({"curve": i.params["curve"]} if i.params.get("curve") else {})
+                          | ({"curved": True} if i.effect in curves.EFFECTS and (i.layer != "auto" or i.effect in ("strobe", "hit")) else {})
+                          | ({"from": i.params["from"], "to": i.params["to"], "groups": [g for g in FADE_GROUPS if g in i.params["groups"] or g == "home" and fades_home(i)]}
+                             if i.effect == "fade" else {})
+                          | ({"hz": i.params.get("hz", 8.0), "timing": i.params.get(
+                              "timing", "music" if i.layer == "auto" and show.track.get("auto_strobe_music") else "hz")}
+                             if i.effect == "strobe" else {})
+                          | ({"color": i.params.get("color") or "#ffffff", "on": [g for g, keys in LAMP_GROUPS.items() if set(keys) & set(i.params["fixtures"])],
+                              "one_head": i.params["fixtures"][0] if len(i.params["fixtures"]) == 1
+                              and i.params["fixtures"][0] in LAMP_GROUPS["heads"] else None}
+                             if i.effect in ("strobe", "hit") else {})
+                          | ({"move": {k: i.params.get(k, d) for k, d in (("position", "center"), ("motion", "stop"), ("cycle", 2), ("size", "medium"), ("phase", "together"))}}
+                             if i.effect == "move" and i.layer != "auto" else {})
+                          | ({"swatch": list(dict.fromkeys(i.params["head_colors" if i.params.get("target") == "heads" else "par_colors"]))[:4]}
+                             if i.effect == "palette" and i.layer != "auto" and {"par_colors", "head_colors"} <= set(i.params) else {})
                           | ({"look": i.params["look"], "groups": i.params["lamps"], "colors": i.params.get("colors"),
-                              "level": i.params.get("level", 1.0)} if i.effect == "home" else {})
+                              "level": i.params.get("level", 1.0), "tempo": i.params.get("tempo")} if i.effect == "home" else {})
                           | ({"level": i.params.get("level", 1.0)} if i.effect in ("uv", "fog") else {})
-                          | ({"look": i.params.get("look"), "laser": i.params["laser"]} if i.effect == "laser" else {})
+                          | ({"look": i.params.get("look"), "laser": i.params["laser"], "blink": i.params.get("blink"),
+                              "laser_only": i.params.get("laser_only") is True,
+                              "dark_lead": i.params.get("dark_lead", 0)} if i.effect == "laser" else {})
+                          | ({"gobo": i.params.get("gobo", "open")} if i.effect in ("move", "spot", "circle") else {})
                           for n, i in enumerate(show.items)],
-                "home_auto": home_plan(show.track), "home_own": show.track.get("home") != "follow", "home_looks": LOOKS,
+                "home_auto": home_plan(show.track), "home_own": show.track.get("home") != "follow", "home_looks": LOOKS, "home_tempos": TEMPOS, "blinks": BLINKS, "blink_tried": sorted(e["laser"] for e in self.live.cal["lasers"]["approved"] if e.get("off_channel")),
+                "moves": {"position": POSITIONS, "motion": MOTIONS, "cycle": CYCLES, "size": list(SIZES), "phase": PHASES},
+                "gobos": [{"id": key, "name": label, "physical": key == "open" or gobo_value(self.live.cal, key) is not None}
+                          for key, label in GOBOS.items()],
+                "laser_presets": {key: laser_presets(self.live.cal, key) for key, f in self.live.rig.fixtures.items() if f.kind == "laser"},
                 "contrast": show.track.get("contrast", CONTRAST),
                 "energy": self._energy(path), **self._hearing(path, show),
                 "allow": self.live.rig.allow,
@@ -1161,22 +1632,24 @@ class Editor:
                 "can_undo": bool(self.history.get(path)), "can_redo": bool(self.future.get(path)),
                 "undo_take": self._take_steps(path) > 1,
                 "clipboard": len(self.clipboard["items"]) if self.clipboard else 0,
-                "recording": sorted(lane for p, lane in self.open if p == path),
+                "recording": sorted({entry[0].params["lane"] for (p, _), entry in self.open.items() if p == path}),
                 "keys": {k: {"group": a["group"], "kind": a["kind"], "label": a["label"]} | _swatch(a)
                          for k, a in ACTIONS.items()}}
 
 
     def _hearing(self, path: str, show: Show) -> dict:
         from .beats import load, shown
-        known = bool(show.track.get("beats")) or load(self.live.analysis_dir, path, show.grid) is not None
-        return {"sense": show.track.get("sense") or 0, "heard": known, "hits": shown(show.track, show.grid.seconds_per_bar)}
+        measured = show.track.get("beats") or load(self.live.analysis_dir, path, show.grid) or {}
+        known = bool(measured)
+        return {"sense": show.track.get("sense") or 0, "heard": known, "hits": shown(show.track, show.grid.seconds_per_bar),
+                "wave_stops": measured.get("stop", [])}
 
     def _lamps(self, item) -> list[str] | str:
         """The lamps a block works on, for the timeline's hatching ("*": a blackout, every lamp, always last)."""
         if item.effect == "blackout":
             return "*"
         if item.effect == "fade":
-            return sorted(key for group in item.params["groups"] for key in LAMP_GROUPS[group])
+            return sorted([key for group in item.params["groups"] for key in LAMP_GROUPS.get(group, ())] + ["dom"] * fades_home(item))
         if item.effect == "home":
             return sorted(f"dom:{group}" for group in item.params["lamps"])
         if item.effect == "fragment":

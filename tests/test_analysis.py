@@ -90,3 +90,16 @@ def test_a_late_drop_is_not_swallowed_by_the_outro():
 def test_outro_starts_on_a_phrase():
     s = sections_for(track([(33, 65)], bars=99))
     assert s[-1].kind == "outro" and (s[-1].start_bar - 1) % 4 == 0
+
+
+def test_a_break_without_an_end_is_heard_not_guessed(tmp_path):
+    """VirtualDJ marked where a break starts (bar 33), not where it ends: the bass comes back at 57, not 16 bars later."""
+    grid = Grid(bpm=120.0, first_beat=0.0)
+    low = [0.9] * 32 + [0.1] * 24 + [0.9] * 48
+    energy = {"step": 0.25, "low": [v for v in low for _ in range(4)], "rms": [v for v in low for _ in range(4)]}
+    t = Track(grid, 104 * 2.0, [(grid.seconds_at(33), None)], r"H:\\Open.mp3")
+    heard, guessed = load_sections(tmp_path, t.path, t, energy), load_sections(tmp_path, t.path, t, None)
+    assert [s.start_bar for s in heard if s.kind == "drop"] == [57] and [s.start_bar for s in guessed if s.kind == "drop"] == [49]
+    assert heard[0].start_bar == 1 and heard[-1].end_bar == guessed[-1].end_bar
+    closed = Track(grid, 104 * 2.0, [(grid.seconds_at(33), grid.seconds_at(49))], t.path)
+    assert load_sections(tmp_path, t.path, closed, energy)[0].source == "vdj"

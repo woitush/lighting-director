@@ -10,7 +10,7 @@ from lightshow.editor import ACTIONS, Editor, EditorError
 from lightshow.grid import Grid
 from lightshow.live import Live
 from lightshow.rig import Rig
-from lightshow.show import STROBE_HOLD_SECONDS, Item, Show, load_show, save_show
+from lightshow.show import HOLD_SECONDS, Item, Show, load_show, save_show
 from lightshow.vdj_db import Track
 from lightshow.vdj_follow import Follower
 
@@ -37,11 +37,11 @@ def test_held_strobe_is_capped_while_held_and_saved_capped(live, tmp_path):
     ed = Editor(live)
     ed.press(PATH, "c", 30, True, lane="Rec 3")
     (item,) = [i for i in strobes(ed.show(PATH)) if i.layer == "reczne"]
-    assert GRID.seconds_at(item.end_bar) - GRID.seconds_at(item.start_bar) <= STROBE_HOLD_SECONDS + 1e-9
+    assert GRID.seconds_at(item.end_bar) - GRID.seconds_at(item.start_bar) <= HOLD_SECONDS + 1e-9
     saved = load_show(tmp_path / "shows" / f"{track_slug(PATH)}.json")
-    assert all(GRID.seconds_at(i.end_bar) - GRID.seconds_at(i.start_bar) <= STROBE_HOLD_SECONDS + 1e-9 for i in strobes(saved))
+    assert all(GRID.seconds_at(i.end_bar) - GRID.seconds_at(i.start_bar) <= HOLD_SECONDS + 1e-9 for i in strobes(saved))
     ed.press(PATH, "c", 60, False, lane="Rec 3")                     # released much later: the longest hold
-    assert GRID.seconds_at(item.end_bar) - GRID.seconds_at(item.start_bar) <= STROBE_HOLD_SECONDS + 1e-9
+    assert GRID.seconds_at(item.end_bar) - GRID.seconds_at(item.start_bar) <= HOLD_SECONDS + 1e-9
 
 
 def test_a_strobe_key_right_after_another_strobe_is_recorded(live):
@@ -54,7 +54,7 @@ def test_a_strobe_key_right_after_another_strobe_is_recorded(live):
 def test_other_held_keys_are_capped_too(live):
     ed = Editor(live)
     item = ed.press(PATH, "v", 30, True, lane="Rec 3")                # blackout
-    assert item.end_bar - item.start_bar <= 4
+    assert (item.end_bar - item.start_bar) * GRID.seconds_per_bar <= HOLD_SECONDS + 1e-9
 
 
 def test_stop_closes_every_lane_even_when_one_fails(live):

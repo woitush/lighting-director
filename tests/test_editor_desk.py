@@ -173,7 +173,7 @@ def test_audition_lights_a_key_on_a_paused_desk_without_recording(live, tmp_path
 
 
 def test_audition_hold_ends_on_release_and_by_its_limit(live):
-    from lightshow.editor import HOLD_MAX_BARS
+    from lightshow.show import HOLD_SECONDS
     desk(live, 40, playing=False)
     plain = sim(live)
     audition(live, "v")                                          # blackout, held
@@ -181,9 +181,10 @@ def test_audition_hold_ends_on_release_and_by_its_limit(live):
     audition(live, "v", down=False)
     assert sim(live) == plain
     audition(live, "v")
-    live.test_clock.now += HOLD_MAX_BARS * GRID.seconds_per_bar + 0.1
+    live.test_clock.now += HOLD_SECONDS + 0.1
     desk(live, 40, playing=False)                                # the desk keeps reporting
-    assert sim(live) == plain                                    # a held key never outlives its limit
+    sim(live)
+    assert live.audition == {}                                   # a held key never outlives its limit
 
 
 def test_audition_latch_replaces_its_group_only(live):
@@ -226,13 +227,13 @@ def test_http_audition_needs_the_desk_on_that_track(live, http):
 
 
 def test_audition_strobe_starts_again_at_once_and_ends_when_its_release_never_comes(live):
-    from lightshow.show import STROBE_HOLD_SECONDS
+    from lightshow.show import HOLD_SECONDS
     desk(live, 40)
     for _ in range(3):
         audition(live, "c"); audition(live, "c", down=False)
     audition(live, "c")
     start = live.clock()
-    while live.clock() - start < STROBE_HOLD_SECONDS - 1:
+    while live.clock() - start < HOLD_SECONDS - 1:
         live.test_clock.now += 0.5
         desk(live, 40)
         sim(live)

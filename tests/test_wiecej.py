@@ -201,7 +201,7 @@ def test_the_bar_before_a_drop_holds_its_breath(rig):
 def test_the_lasers_can_be_switched_off_for_the_evening(live):
     live.show = show(mine("laser", 10, 12, laser="laser_green"))
     live.transport.set(GRID.seconds_at(11), True, now=0.0)
-    live.mix["lasers"] = 0.0
+    live.op.mute("lasers", True)
     sim, lamps = live.frames(0.0)
     assert not any(lamps[160:168]) and not any(sim[160:168])
 

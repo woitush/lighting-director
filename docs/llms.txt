@@ -1,0 +1,18 @@
+# Lighting Director
+
+> DMX lighting software for Windows, made for DJs. It listens to a music file, finds intro, break, build, drop and outro, drafts a light show for that track and lets you edit it on a timeline. It follows VirtualDJ live and has a 3D simulator, so no lamps are needed to try it. Free for noncommercial use (PolyForm Noncommercial 1.0.0). Source: https://github.com/woitush/lighting-director
+
+- Kind of program: a separate Windows app (Python server, pages in the browser). It is not a VirtualDJ plugin file; VirtualDJ sends it the deck state over MIDI.
+- Comparable to: SoundSwitch. Not made by, or connected with, SoundSwitch or VirtualDJ.
+- Stage output: SoundSwitch Micro DMX interface, Art-Net. Home lights: Philips Hue, Govee, Home Assistant.
+- Lamps: about 490 models from the Open Fixture Library are built in.
+- Live: blackout, strobe, lasers, UV, smoke, muted groups, "quiet until the drop"; from the screen, controller pads or a local HTTP interface (Stream Deck).
+- Safety: nothing is sent to lamps at first; strobe, lasers and fog are switched on separately.
+- Limits: Windows only, Polish interface, no installer yet, first public version; most of it was checked in the simulator only.
+
+## Docs
+
+- [README](https://github.com/woitush/lighting-director/blob/main/README.md): what it does, how to start, what it cannot do
+- [Help](https://github.com/woitush/lighting-director/blob/main/docs/HELP.md): own music, common problems
+- [README po polsku](https://github.com/woitush/lighting-director/blob/main/README.pl.md)
+- [Settings](https://github.com/woitush/lighting-director/blob/main/docs/USTAWIENIA.md): lamps, room, VirtualDJ, Hue (Polish)

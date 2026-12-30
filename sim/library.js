@@ -9,11 +9,34 @@ const fromFile = path => {
   return i > 0 ? { artist: stem.slice(0, i).trim(), title: stem.slice(i + 3).trim() } : { artist: "", title: stem };
 };
 
-// lower case without accents, so "pietro" finds "Piëtro" and "zolty" finds "Żółty"
-const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/ł/g, "l");
+// lower case without accents and signs, so "pietro" finds "Piëtro", "zolty" finds "Żółty" and "dont" finds "Don't"
+const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f'’`]/g, "").toLowerCase().replace(/ł/g, "l").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const texts = new WeakMap();                 // track -> its text for searching, made once
+const textOf = t => {
+  if (!texts.has(t)) texts.set(t, plain([t.artist, t.title, t.genre, t.year, t.path].filter(Boolean).join(" ")));
+  return texts.get(t);
+};
 
-// view: all | added | played | noshow | list (with `list`: paths in the list's order)
-export function filterTracks(tracks, { view = "all", list = null, q = "", now = Date.now() / 1000 } = {}) {
+/** The same rows, the best matches first: the very words as typed, then words from their beginning, then the rest. */
+export function bestFirst(rows, q) {
+  const phrase = plain(q), words = phrase.split(" ").filter(Boolean);
+  if (!words.length) return rows;
+  const worth = t => {
+    const text = ` ${plain(`${t.artist || ""} ${t.title || ""}`)} `;
+    return text.includes(` ${phrase} `) ? 0 : text.includes(` ${phrase}`) ? 1 : words.every(w => text.includes(` ${w}`)) ? 2 : 3;
+  };
+  return rows.map(t => [worth(t), t]).sort((a, b) => a[0] - b[0]).map(([, t]) => t);
+}
+
+/** The last sessions as one list: the newest first, every track once. */
+export function together(sessions) {
+  const seen = new Set();
+  return sessions.flatMap(s => s.paths.slice().reverse()).filter(p => !seen.has(norm(p)) && seen.add(norm(p)));
+}
+
+// view: all | added | played | noshow | gone (its file is not on the disk) | list (with `list`: paths in the list's order)
+export function filterTracks(everything, { view = "all", list = null, q = "", now = Date.now() / 1000 } = {}) {
+  const tracks = view === "list" ? everything : everything.filter(t => !!t.gone === (view === "gone"));
   let rows;
   if (view === "list") {
     const byPath = new Map(tracks.map(t => [norm(t.path), t]));
@@ -25,11 +48,8 @@ export function filterTracks(tracks, { view = "all", list = null, q = "", now = 
   } else if (view === "noshow") {
     rows = tracks.filter(t => t.show === "wygenerowany" || t.show === "brak");
   } else rows = tracks.slice();
-  const words = plain(q).split(/\s+/).filter(Boolean);
-  if (words.length) rows = rows.filter(t => {
-    const text = plain(`${t.artist} ${t.title} ${t.path}`);
-    return words.every(w => text.includes(w));
-  });
+  const words = plain(q).split(" ").filter(Boolean);
+  if (words.length) rows = rows.filter(t => words.every(w => textOf(t).includes(w)));
   return rows;
 }
 
@@ -48,5 +68,10 @@ export const fmtDate = unix => {
   if (!unix) return "—";
   const d = new Date(unix * 1000);
   return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
+};
+export const fmtEdited = unix => {
+  if (!Number.isFinite(unix)) return "—";
+  const d = new Date(unix * 1000);
+  return `${fmtDate(unix)} ${d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })}`;
 };
 export const fmtLen = s => s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "—";

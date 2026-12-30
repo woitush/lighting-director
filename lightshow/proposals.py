@@ -9,8 +9,12 @@ Every proposal passes the same safety check as any show.
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 from datetime import datetime
+import json
+import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from . import agent_words
 from .analysis import Section, _manual_path, check_sections, load_sections, track_slug
@@ -21,7 +25,7 @@ import shutil
 from .effects import EFFECTS, Ctx, FixtureState
 from .generate import generate, remake, styles
 from .minutes import Placer, is_time
-from .show import STROBE_MAX_SECONDS, STROBE_MIN_GAP_BARS, Item, Show, by_agent, load_show, save_show, validate
+from .show import STROBE_MAX_SECONDS, STROBE_MIN_GAP_BARS, Item, Show, by_agent, decode_show, load_show, save_show, validate
 from .vdj_db import find
 
 AGENT_LANE = {"name": "Agent", "group": "agent"}
@@ -81,7 +85,9 @@ class Library:
         from . import beats
         heard = beats.load(self.analysis_dir, path, track.grid)
         if heard is not None:                          # like the program does: an accepted show goes on hearing the kicks
-            show.track |= {"sense": beats.DEFAULT, "beats": heard}
+            show.track |= {"sense": beats.DEFAULT, "beats": heard, "auto_strobe_music": True}
+        from .dynamics import plan
+        plan(show, self.rig)
         return show
 
     def describe(self, path: str) -> dict:
@@ -106,13 +112,33 @@ class Library:
 
     def proposal(self, path: str) -> dict | None:
         """What is known about the waiting proposal; "version" tells it from the one before and the one after."""
-        target = self._proposal(self._canon(path))
-        info = load_show(target).track.get("proposal") if target.is_file() else None
-        return info and info | {"version": hashlib.sha1(target.read_bytes()).hexdigest()[:12]}
+        found = self.review_proposal(path)
+        return found[1] if found else None
 
     def proposal_show(self, path: str) -> Show | None:
         target = self._proposal(self._canon(path))
         return load_show(target) if target.is_file() else None
+
+    def review_proposal(self, path: str) -> tuple[Show, dict] | None:
+        """One snapshot: the preview version always describes the exact bytes that were read."""
+        try:
+            raw = self._proposal(self._canon(path)).read_bytes()
+        except FileNotFoundError:
+            return None
+        show = decode_show(json.loads(raw.decode("utf-8")))
+        info = show.track.get("proposal")
+        if not isinstance(info, dict):
+            raise ValueError("plik propozycji nie zawiera danych o wersji")
+        return show, info | {"version": hashlib.sha1(raw).hexdigest()[:12]}
+
+    def review_show(self, path: str, version: str) -> Show:
+        self._track(path)
+        if version == "original":
+            return self.current_show(path)
+        found = self.review_proposal(path)
+        if found is None or found[1]["version"] != version:
+            raise ValueError("propozycja się zmieniła. Odśwież przegląd playlisty")
+        return found[0]
 
     # ---- writing a proposal
     def propose(self, path: str, note: str = "", style: str | None = None, sections: list | None = None,
@@ -257,6 +283,31 @@ class Library:
         problems = validate(show, self.rig)
         return {"ok": False, "errors": problems} if problems else self._put(path, show, note, self._fingerprint(path))
 
+    def save_review_proposal(self, path: str, show: Show, review: dict, publish_lock=None) -> dict | None:
+        """Publish a reviewed automatic show only into an empty slot. Never replace a draft from another writer."""
+        path = self._canon(path)
+        problems = validate(show, self.rig)
+        if problems:
+            raise ValueError(problems[0])
+        info = {"note": "Kontrast i krótka pauza przed dropem · Przegląd playlisty",
+                "created": datetime.now().isoformat(timespec="seconds"), "base": "generated", "review": review}
+        show.track["proposal"] = info
+        self.shows_dir.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix=".przeglad-", dir=self.shows_dir) as folder:
+            part = Path(folder) / "pokaz.json"
+            save_show(show, part)
+            version = hashlib.sha1(part.read_bytes()).hexdigest()[:12]
+            target = self._proposal(path)
+            with publish_lock if publish_lock is not None else nullcontext():
+                if self._saved(path).exists():
+                    return None
+                try:
+                    # Windows rename and POSIX hard-link both publish a whole file without replacing an existing one.
+                    (os.rename if os.name == "nt" else os.link)(part, target)
+                except FileExistsError:
+                    return None
+        return info | {"version": version}
+
     def _swap_loop(self, show: Show, raw: dict) -> str | None:
         """Put another autoloop into the automatic blocks that start at start_bar (or from it, before end_bar)."""
         from .generate import loops_by_name, shaped
@@ -309,12 +360,13 @@ class Library:
     def accept(self, path: str, version: str | None = None) -> None:
         """`version`: the proposal that was looked at (proposal()); a newer one is not taken in its place."""
         path = self._canon(path)
-        show = self.proposal_show(path)
-        if show is None:
+        found = self.review_proposal(path)
+        if found is None:
             raise ValueError("nie ma propozycji dla tego utworu")
-        if show.track.get("proposal", {}).get("base") != self._fingerprint(path):
+        show, proposal = found
+        if proposal.get("base") != self._fingerprint(path):
             raise ValueError("Twój pokaz zmienił się po tej propozycji — odrzuć ją i poproś agenta o nową")
-        if version is not None and version != self.proposal(path)["version"]:
+        if version is not None and version != proposal["version"]:
             raise ValueError("agent podmienił tę propozycję na nowszą: obejrzyj ją i przyjmij jeszcze raz")
         problems = validate(show, self.rig)
         if problems:                                   # written by an older version of the program, or by hand

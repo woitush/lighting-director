@@ -14,8 +14,9 @@ from .grid import Grid
 LAYERS = ("auto", "reczne")
 STROBE_MAX_SECONDS = 2.0      # ... of the automation's and an agent's strobes; the owner's own (own_strobe) last as they like
 STROBE_MIN_GAP_BARS = 8.0
-STROBE_HOLD_SECONDS = 30.0    # recording or trying a key whose release never came (the page closed): it ends by itself
-LASER_MAX_BARS = 2.0  # one laser block; a laser is a short accent, never left on by a forgotten key
+HOLD_SECONDS = 120.0          # recording or trying a key whose release never came (the page closed): it ends by itself
+LASER_MAX_BARS = 2.0          # ... of the automation's and an agent's lasers; the owner's own (own_laser) last as he likes
+BLINKS = (2, 1, 0.5, 0.25, 0.125, 0.0625)      # a laser's "blink": lit for half of every so many bars
 FOG_MAX_SECONDS, FOG_MAX_PAUSE_S, FOG_PAUSE_FACTOR = 10.0, 30.0, 3.0     # like the operator's smoke button
 STROBE_MAX_HZ = 12.0  # well below 40 fps / 2, so a strobe can never read as steady light
 
@@ -37,7 +38,10 @@ class Show:
 
 
 def load_show(path) -> Show:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return decode_show(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def decode_show(data) -> Show:
     if isinstance(data["track"], dict) and isinstance(data["track"].get("beats"), dict):
         from .beats import Beats
         data["track"]["beats"] = Beats(data["track"]["beats"])
@@ -71,9 +75,18 @@ def by_agent(item: Item) -> bool:
     return item.params.get("own") is not True and (item.params.get("by") == "agent" or item.params.get("lane") == "Agent")
 
 
+def _own(item: Item) -> bool:
+    return item.params.get("own") is True or item.layer == "reczne" and not by_agent(item)
+
+
 def own_strobe(item: Item) -> bool:
     """A strobe of the owner's: recorded by them, or moved or stretched by their hand ("own"). No longest time, no pause."""
-    return item.effect == "strobe" and (item.params.get("own") is True or item.layer == "reczne" and not by_agent(item))
+    return item.effect == "strobe" and _own(item)
+
+
+def own_laser(item: Item) -> bool:
+    """A laser of the owner's: no longest time, no pause. What it may show is still only what they approved at the lamps."""
+    return item.effect == "laser" and _own(item)
 
 
 def validate(show: Show, rig) -> list[str]:
@@ -91,6 +104,13 @@ def validate(show: Show, rig) -> list[str]:
         if item.effect == "strobe" and not 0 < item.params.get("hz", 8.0) <= STROBE_MAX_HZ:
             errors.append(f"strobo w takcie {item.start_bar:g}: częstotliwość {item.params.get('hz')} Hz, "
                           f"dozwolone do {STROBE_MAX_HZ:g} Hz")
+        if item.effect == "strobe" and item.params.get("timing", "hz") not in ("hz", "music"):
+            errors.append(f"strobo w takcie {item.start_bar:g}: do muzyki albo stałe Hz")
+        if item.params.get("curve") is not None:
+            from .curve import problem as wrong_curve
+            wrong = wrong_curve(item.params["curve"])
+            if wrong:
+                errors.append(f"„{item.effect}” w takcie {item.start_bar:g}: {wrong}")
         if item.effect == "fade":
             for name in ("from", "to"):
                 value = item.params.get(name)
@@ -98,17 +118,20 @@ def validate(show: Show, rig) -> list[str]:
                     errors.append(f"jasność w takcie {item.start_bar:g}: początek i koniec od 0 do 100%")
                     break
             groups = item.params.get("groups")
-            if not isinstance(groups, list) or not groups or any(g not in list(GROUPS) for g in groups):
-                errors.append(f"jasność w takcie {item.start_bar:g}: wybierz głowy, PAR-y albo COB")
+            if not isinstance(groups, list) or not groups or any(g not in [*GROUPS, "home"] for g in groups):
+                errors.append(f"jasność w takcie {item.start_bar:g}: wybierz głowy, PAR-y, COB albo Dom")
         if item.effect == "home":
             from .home_show import problem as wrong_home
             wrong = wrong_home(item.params)
             if wrong:
                 errors.append(f"światła domowe w takcie {item.start_bar:g}: {wrong}")
         if item.effect == "fragment":
-            from .fragments import load
+            from .fragments import load, time_scale
             at = item.params.get("from_bar", 1.0)
-            if load(item.params.get("fragment"), show.grid.seconds_per_bar) is None:
+            scale = item.params.get("time_scale", 1.0)
+            if not time_scale(scale):
+                errors.append(f"fragment w takcie {item.start_bar:g}: złe tempo fragmentu")
+            elif load(item.params.get("fragment"), show.grid.seconds_per_bar * scale) is None:
                 errors.append(f"fragment w takcie {item.start_bar:g}: nie ma pliku „{item.params.get('fragment')}”")
             elif isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
                 errors.append(f"fragment w takcie {item.start_bar:g}: zły początek")
@@ -120,7 +143,9 @@ def validate(show: Show, rig) -> list[str]:
                 errors.append(f"wzór w takcie {item.start_bar:g}: {wrong}")
         if item.effect == "laser" and item.params.get("laser") not in rig.fixtures:
             errors.append(f"nieznany laser „{item.params.get('laser')}” w takcie {item.start_bar:g}")
-        if item.effect == "laser" and item.end_bar - item.start_bar > LASER_MAX_BARS + 1e-9:
+        if item.effect == "laser" and item.params.get("blink") is not None and item.params["blink"] not in BLINKS:
+            errors.append(f"laser w takcie {item.start_bar:g}: tempo migania od 2 taktów do 1/16 taktu")
+        if item.effect == "laser" and not own_laser(item) and item.end_bar - item.start_bar > LASER_MAX_BARS + 1e-9:
             errors.append(f"laser w takcie {item.start_bar:g} jest za długi: limit to {LASER_MAX_BARS:g} takty")
         if item.effect in ("uv", "fog"):
             name, level = {"uv": "UV", "fog": "dym"}[item.effect], item.params.get("level", 1.0)

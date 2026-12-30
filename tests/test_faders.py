@@ -37,8 +37,8 @@ def test_what_you_record_replaces_what_that_slider_did_there_before(ed):
 def test_the_other_lamps_of_a_drawn_block_keep_their_brightness(ed):
     ed.add_fade(PATH, 33, 49, 1.0, 0.0)
     ed.record_fades(PATH, {"pars": move(37, 41, (37, 41, 1, 0.2))})
-    assert fades(ed) == [(33, 37, 1, 0.75, "heads+pars+cob"), (37, 41, 0.75, 0.5, "heads+cob"), (37, 41, 1, 0.2, "pars"),
-                         (41, 49, 0.5, 0, "heads+pars+cob")]
+    assert fades(ed) == [(33, 37, 1, 0.75, "heads+pars+cob+home"), (37, 41, 0.75, 0.5, "heads+cob+home"), (37, 41, 1, 0.2, "pars"),
+                         (41, 49, 0.5, 0, "heads+pars+cob+home")]
 
 
 def test_a_slider_left_at_full_only_clears(ed):

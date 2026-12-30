@@ -1,8 +1,15 @@
-# Lighting Director
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/logotyp.svg">
+  <img src="docs/logo/logotyp-jasne-tlo.svg" alt="Lighting Director" width="420">
+</picture>
 
-[In English](README.md)
+# Lighting Director: pokazy świateł DMX do muzyki, dla DJ-ów
 
-![Przykładowy pokój w symulatorze 3D z turkusowymi i różowymi światłami, pod nim oś czasu utworu z częściami intro, przerwa, build, drop i outro](docs/zrzuty/lighting-director-readme.png)
+[In English](README.md) · [Częste pytania](#częste-pytania) · [Uruchomienie](#uruchomienie)
+
+**Program do świateł DMX na Windowsa, który słucha VirtualDJ.** Darmowy do domu i hobby.
+
+![Przykładowy pokój w symulatorze 3D z czerwonymi i niebieskimi światłami, pod nim oś czasu utworu z częściami intro, przerwa, build, drop i outro](docs/zrzuty/edycja.jpg)
 
 Program na Windowsa, który **układa i odtwarza pokazy świateł do muzyki**. Słucha utworu, znajduje intro, przerwy i dropy, dobiera do nich kolory i ruch lamp, a Ty poprawiasz to na osi czasu jak w programie do montażu filmów. Wszystko widać w trójwymiarowym symulatorze pokoju, więc **do zabawy nie potrzeba żadnych lamp**.
 
@@ -24,14 +31,28 @@ W tym utworze części zaznaczono ręcznie, a światła ułożył do nich progra
 
 <sub>Muzyka: „Massive Festival Big Room Drop”, [BudgetPixel AI](https://budgetpixel.com/background-music/massive-festival-big-room-drop-bffed546), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Skrócona i wyciszona na końcu. Utworu nie ma w tym repozytorium.</sub>
 
-![Edycja: symulator pokoju i oś czasu przykładowego utworu](docs/zrzuty/edycja.jpg)
-
 > [!WARNING]
 > **Padaczka światłoczuła.** Program pokazuje migające światło, także na ekranie. Stroboskop jest na początku wyłączony, ale światła i tak pulsują w rytm muzyki. Wyłączony stroboskop **nie** oznacza, że pokaz jest bezpieczny dla osoby z padaczką światłoczułą. Uprzedź gości, zanim włączysz pokaz na prawdziwych lampach.
 >
 > **Laser.** Promień lasera pokazowego może trwale uszkodzić wzrok, także odbity od szyby, lustra albo telewizora. Nigdy nie kieruj go na wysokość oczu, na ludzi, zwierzęta, aparaty ani w niebo. Program **nie wie**, dokąd laser naprawdę świeci, i nie zastąpi osłon ani wyłącznika pod ręką.
 >
 > **Dym** może włączyć czujkę pożarową i szkodzić osobom z astmą. Wietrz pokój.
+
+## Częste pytania
+
+**Czy jest wtyczka do świateł do VirtualDJ, taka jak SoundSwitch?** Lighting Director to osobny program na Windowsa, a nie plik wtyczki. VirtualDJ mówi mu przez MIDI, co gra i w którym miejscu, więc światła idą za deckami. Pliki dla VirtualDJ są w [`vdj/`](vdj).
+
+**Czy można sterować światłami DMX z VirtualDJ bez abonamentu?** W domu tak. Nie ma konta ani opłat. Na scenę program wysyła przez interfejs SoundSwitch Micro DMX albo węzeł Art-Net.
+
+**Czy sam układa pokaz?** Tak. Szuka intro, przerwy, buildu, dropu i outro, dobiera kolory, ruch i akcenty, a Ty zmieniasz, co chcesz. Poprawki zostają przy utworze.
+
+**Czy lampy DMX i Philips Hue zagrają razem?** Tak: lampy DMX, Hue, Govee i lampy z Home Assistant grają w jednym pokazie.
+
+**Czy da się spróbować bez lamp?** Tak, w symulatorze 3D pokoju w przeglądarce. Do lamp nic nie idzie, dopóki na to nie pozwolisz.
+
+**Co jest na żywo?** Pult: blackout, strobo, lasery, UV i dym z ręki, wyciszanie grup lamp, „Cisza do dropu” i „Puść wszystko”. Te same przyciski działają z padów kontrolera (strona padów VirtualDJ) i przez małe lokalne HTTP, na przykład ze Stream Decka.
+
+**A Serato, rekordbox, Engine DJ?** Jeszcze nie. Bez VirtualDJ zagrasz swoje pliki w Edycji.
 
 ## Uruchomienie
 
@@ -122,7 +143,7 @@ Zanim wpuścisz ludzi: stań przy wyłączniku, włącz program i sprawdź lampy
 - Interfejs jest po polsku.
 - Nie ma numeru wersji ani dziennika błędów.
 - Bez karty graficznej podgląd 3D prawie stoi (około 1 klatki na sekundę). Zwykłych laptopów nie mierzyliśmy.
-- Bez internetu nie wczyta się widok 3D (biblioteka three.js z jsDelivr i cdnjs) ani kroje pisma (Google Fonts). Pokazów, ustawień i muzyki program nigdzie nie wysyła.
+- Bez internetu nie wczyta się widok 3D (biblioteka three.js z jsDelivr i cdnjs). Pokazów, ustawień i muzyki program nigdzie nie wysyła.
 - Na prawdziwych lampach był używany w jednym pokoju, w wersji sprzed przeróbki na ustawienia. Ta wersja była sprawdzana w symulatorze. Pierwsza próba jej sterownika DMX na prawdziwym interfejsie nie powiodła się (przekroczony czas zapisu), a przyczyna nie jest jeszcze znana. Art-Net sprawdzono tylko w testach na komputerze, a lamp z biblioteki nikt u nas nie podłączał. Hue, Govee, Home Assistant i VirtualDJ z cudzymi ustawieniami nie były sprawdzane.
 
 ### Później

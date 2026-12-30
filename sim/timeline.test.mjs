@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dragStyleBlock, styleGaps, fullView, barToFrac, fracToBar, zoomAt, pan, snap, timeTicks, secToBar, barToSec,
-         moveBoundary, splitAt, mergeNext, setKind, toPost, dragItem, edgeAt, coveredParts, stackOrder, levelAt, drawnSpan, fmtTime, parseTime, nudge, groupShift, snapDelta, faderParts, faderAt, centred, barThumb, thumbPan, fineGrid, cutBar, sideBySide } from "./timeline.js";
+         moveBoundary, splitAt, mergeNext, setKind, toPost, dragItem, edgeAt, coveredParts, stackOrder, levelAt, drawnSpan, fmtTime, parseTime, nudge, groupShift, snapDelta, faderParts, faderAt, centred, barThumb, thumbPan, fineGrid, cutBar, sideBySide, removeAt, startAt, curveAt, curveMove, curveAdd, curveDrop } from "./timeline.js";
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} ≉ ${b}`);
 const ZABAWA = { first_beat: 16.05, bpm: 150 };
@@ -321,4 +321,25 @@ test("times to read and to type: whole seconds, and back to the bar they came fr
   for (const grid of [{ bpm: 135, first_beat: 0.04 }, { bpm: 174, first_beat: 1.31 }, { bpm: 90, first_beat: 0 }])
     for (let bar = 1; bar <= 150; bar++) assert.equal(barNear(grid, parseTime(fmtShort(barToSec(grid, bar))), 150), bar);
   assert.equal(barNear({ bpm: 120, first_beat: 0 }, 9999, 100), 100);
+});
+
+test("a removed part leaves its place to its neighbour", () => {
+  assert.deepEqual(spans(removeAt(SECS(), 1)).slice(0, 2), [["intro", 1, 33], ["break", 33, 57]]);
+  assert.deepEqual(spans(removeAt(SECS(), 0))[0], ["groove", 1, 33]);
+  assert.equal(removeAt(SECS().slice(0, 1), 0), null);
+});
+
+test("a part may begin anywhere between its neighbours", () => {
+  assert.deepEqual(spans(startAt(SECS(), 2, 40)).slice(1, 3), [["groove", 17, 40], ["break", 40, 57]]);
+  for (const [i, bar] of [[0, 5], [2, 17], [2, 57]]) assert.equal(startAt(SECS(), i, bar), null);
+});
+
+test("points of a curve: added, moved between their neighbours, dropped but for the ends", () => {
+  const flat = [[0, 1], [1, 1]], { points, i } = curveAdd(flat, 0.75, 0.1);
+  assert.deepEqual([points, i], [[[0, 1], [0.75, 0.1], [1, 1]], 1]);
+  near(curveAt(points, 0.875), 0.55);
+  assert.deepEqual(curveMove(points, 0, 0.5, 0.2)[0], [0, 0.2]);
+  assert.deepEqual(curveMove(points, 1, 4, -1)[1], [1, 0]);
+  assert.deepEqual(curveDrop(points, 1), flat);
+  assert.deepEqual(curveDrop(points, 0), points);
 });

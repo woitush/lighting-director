@@ -10,7 +10,7 @@ from lightshow.live import Live, lights_out
 from lightshow.looks import Deck, validate_look
 from lightshow.operator import Operator
 from lightshow.rig import Rig
-from lightshow.show import load_show
+from lightshow.show import Item, load_show
 from lightshow.stage_line import StageLine
 from lightshow.vdj_follow import Follower, connect
 from test_looks import SPB, STROBE, bank_with
@@ -88,7 +88,7 @@ def test_a_pause_puts_out_smoke_and_lasers(live, what):
 
 
 def test_a_loop_of_the_music_does_not_make_a_longer_laser(live):
-    live.show = show(mine("laser", 1, 3, laser="laser_green"))
+    live.show = show(Item("auto", "laser", 1, 3, {"laser": "laser_green"}))         # the owner's own may
     frames = []
     for n in range(10 * FPS):
         live.transport.set((n / FPS) % 1.0, True, now=n / FPS)

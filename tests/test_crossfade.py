@@ -15,6 +15,7 @@ from lightshow.live import Live
 from lightshow.rig import Rig
 from lightshow.show import Item, Show, load_show
 from lightshow.vdj_follow import Follower, connect
+from lightshow.vdj_midi import EFFECTIVE_STEM_BASES, EXTENDED_MIXER_BASES, EXTENDED_READY_OFFSET, STEM_CONTROLS
 
 A, B = r"H:\Pierwszy.mp3", r"H:\Drugi.mp3"
 BPM = 120.0                                              # a bar is 2 s, a phrase of 8 bars 16 s
@@ -108,6 +109,29 @@ def test_channel_faders_pour_one_show_into_the_other():
     m.deck(2, B, 1.0, fader=0.25)
     m.run(1)
     assert m.f.lead == 1 and m.par() == pytest.approx((0.8, 0, 0.2), abs=0.02)
+
+
+def test_beat_deck_drives_timed_visuals_while_acapella_keeps_its_color():
+    a, b = look(A, RED, level=.2), look(B, BLUE, level=.2)
+    for show, onset in ((a, 2.92), (b, 3.14)):
+        show.track.update(sense=1.0, beats={"kick": [[onset, .85]], "clap": [], "hat": [], "stop": []})
+    m = Mix(a, b)
+    m.cross(.5)
+    m.deck(1, A, 3.5)
+    m.run(.1)
+    m.deck(2, B, 3.5)
+    for deck, heard in ((1, {"vocal"}), (2, {"kick", "hihat", "rhythm"})):
+        m.short(0xB0, EXTENDED_MIXER_BASES[deck] + EXTENDED_READY_OFFSET, 127, m.t)
+        for offset, stem in enumerate(STEM_CONTROLS):
+            m.short(0xB0, EFFECTIVE_STEM_BASES[deck] + offset, 64 if stem in heard else 0, m.t)
+    m.run(.7)
+    status = json.loads(m.live.event(m.t, None))
+    assert m.f.lead == 1 and m.f.seen(1) == pytest.approx(.5)
+    assert status["rhythm"]["deck"] == 2
+    assert status["rhythm"]["telemetry"]["1"]["stem_mix"] == "acap"
+    assert status["rhythm"]["telemetry"]["2"]["stem_mix"] == "beat"
+    assert status["visual"]["accents"][0]["bar"] == 3.14
+    assert m.par()[0] > 0 and m.par()[2] > 0
 
 
 def test_the_crossfader_counts_as_well():
@@ -313,5 +337,5 @@ def test_the_virtualdj_files_send_what_the_program_reads():
     here = Path(__file__).parents[1] / "vdj"
     device, mapper = (here / "Lightshow.xml").read_text("utf-8"), (here / "Lightshow_mapper.xml").read_text("utf-8")
     sent = {name: cc for cc, name in re.findall(r'<bar cc="(0x\w+)" min="0" max="127" name="(\w+)"', device)}
-    assert sent == {"FADER_1": "0x19", "FADER_2": "0x29", "CROSS": "0x30"}
+    assert {"FADER_1": "0x19", "FADER_2": "0x29", "CROSS": "0x30"}.items() <= sent.items()
     assert set(re.findall(r'name="(\w+)" (?:channel|/)', device)) | {"FILE_1", "FILE_2"} == set(re.findall(r'map value="(\w+)"', mapper))

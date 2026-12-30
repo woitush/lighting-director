@@ -1,8 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <!-- Lighting Director, 16 to 24 px: the same picture, bigger lamp, wider gaps, no outline. -->
-  <rect width="256" height="256" rx="48" fill="#1b1d21"/>
-  <g transform="translate(62 43) rotate(-26) scale(1.08)"><path d="M-19 -24H19L25 22H-25Z" fill="#f6f1e6" stroke="#f6f1e6" stroke-width="12" stroke-linejoin="round"/></g>
-  <path d="M38.6 90H135.4L160.6 126H49.4Z" fill="#b79bff" stroke="#b79bff" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M55.4 146H174.6L199.8 182H66.2Z" fill="#56c7bb" stroke="#56c7bb" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M72.2 202H213.8L239 238H83Z" fill="#f2b544" stroke="#f2b544" stroke-width="4" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect width="16" height="16" rx="3.4" fill="#181b20"/>
+  <path fill="#f4f5f7" d="M1.65 2.7Q1.52 2.26 1.96 2.13L5 1.2Q5.44 1.06 5.57 1.5L6.15 3.4Q6.28 3.84 5.84 3.97L2.8 4.9Q2.36 5.04 2.23 4.6Z"/>
+  <path fill="#a78bfa" d="M2.22 6.38Q2.1 6 2.5 6L8.6 6Q9 6 9.21 6.34L9.99 7.66Q10.2 8 9.8 8L3.14 8Q2.74 8 2.62 7.62Z"/>
+  <path fill="#33c7bb" d="M3.18 9.38Q3.06 9 3.46 9L10.4 9Q10.8 9 11.01 9.34L11.79 10.66Q12 11 11.6 11L4.1 11Q3.7 11 3.58 10.62Z"/>
+  <path fill="#f6b03c" d="M4.14 12.38Q4.02 12 4.42 12L12.2 12Q12.6 12 12.81 12.34L13.59 13.66Q13.8 14 13.4 14L5.06 14Q4.66 14 4.54 13.62Z"/>
 </svg>

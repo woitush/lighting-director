@@ -12,6 +12,7 @@ import math
 from .effects import FixtureState
 
 LIGHTS = ("par", "par_uv", "head", "cob")
+RHYTHM_LIGHTS = ("par", "par_uv", "cob")
 SMOOTH_S = 0.25              # flashes and strobes of the show that does not lead melt into a steady light
 DARK_S = 1.0                 # a head dark for this long in the leading show takes the other one's colour
 
@@ -22,13 +23,21 @@ class Pour:
     def __init__(self):
         self.key, self.at, self.soft, self.soft_home = None, None, {}, {}
         self.lit: dict[str, float] = {}               # head -> when the leading show last lit it
+        self.rhythm: dict[str, tuple[float, ...]] = {}
 
     def forget(self) -> None:
         self.key = None
 
-    def soften(self, key, frame: dict[str, FixtureState], now: float, home: dict | None = None) -> None:
-        """One more moment of the other show (`key` tells which one it is; a new one starts where it is)."""
-        light = {k: (s.intensity, *(s.intensity * c for c in s.color), s.uv) for k, s in frame.items()}
+    def soften(self, key, frame: dict[str, FixtureState], now: float, home: dict | None = None,
+               *, rhythm_frame: dict[str, FixtureState] | None = None) -> None:
+        """Soften the other show, with an optional second frame including its analysed beat accents."""
+        light = {key: _light(state) for key, state in frame.items()}
+        self.rhythm = {}
+        if rhythm_frame is not None:
+            for key, state in rhythm_frame.items():
+                original = frame.get(key)
+                if original is not None and not (state.strobe_hz or original.strobe_hz) and state != original:
+                    self.rhythm[key] = tuple(a - b for a, b in zip(_light(state)[:4], light[key][:4]))
         home = home or {}
         if key != self.key or self.at is None:
             self.key, self.at, self.soft, self.soft_home, self.lit = key, now, light, dict(home), {}
@@ -41,11 +50,18 @@ class Pour:
     def into(self, lead: dict[str, FixtureState], other: dict[str, FixtureState], share: float, rig, now: float) -> None:
         """The other show's softened light into the leading frame (in place): `share` of it, 1 - share of the lead."""
         for key, state in lead.items():
-            if rig.fixtures[key].kind not in LIGHTS or key not in self.soft:
+            kind = rig.fixtures[key].kind
+            if kind not in LIGHTS or key not in self.soft:
                 continue
             if state.intensity > 0:
                 self.lit[key] = now
-            _mix(state, other[key], self.soft[key], share, rig.fixtures[key].kind == "head",
+            soft = self.soft[key]
+            if kind in RHYTHM_LIGHTS and not state.strobe_hz and key in self.rhythm:
+                # The measured accent keeps its timing on top of the smoothed colour and brightness.
+                level, *rgb = (a + b for a, b in zip(soft, self.rhythm[key]))
+                level = max(0.0, min(1.0, level))
+                soft = (level, *(max(0.0, min(level, component)) for component in rgb), soft[4])
+            _mix(state, other[key], soft, share, kind == "head",
                  now - self.lit.get(key, -1e9) > DARK_S)
 
 
@@ -54,8 +70,12 @@ def pour_once(lead: dict[str, FixtureState], other: dict[str, FixtureState], sha
     for key, state in lead.items():
         if rig.fixtures[key].kind in LIGHTS:
             o = other[key]
-            _mix(state, o, (o.intensity, *(o.intensity * c for c in o.color), o.uv), share,
+            _mix(state, o, _light(o), share,
                  rig.fixtures[key].kind == "head", state.intensity <= 0)
+
+
+def _light(state: FixtureState) -> tuple:
+    return state.intensity, *(state.intensity * component for component in state.color), state.uv
 
 
 def _mix(state: FixtureState, other: FixtureState, soft: tuple, share: float, head: bool, dark: bool) -> None:

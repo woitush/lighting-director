@@ -48,7 +48,7 @@ def load_energy(folder: Path, track) -> dict | None:
         return None
 
 
-def _read(path: str):
+def _read(path: str, progress=None):
     """Mono signal: full-band energy per sample is summed on the fly, bass kept at BASS_RATE."""
     import numpy as np
     import soundfile as sf
@@ -58,6 +58,7 @@ def _read(path: str):
             raise ValueError("plik dłuższy niż 3 godziny")
         q = max(1, sr // BASS_RATE)
         squares, bass = [], []
+        seen = 0
         carry = np.zeros(0, dtype="float32")
         for block in f.blocks(blocksize=1 << 18, dtype="float32", always_2d=True):
             mono = block.mean(axis=1)
@@ -66,6 +67,9 @@ def _read(path: str):
             usable = mono.size - mono.size % q
             bass.append(mono[:usable].reshape(-1, q).mean(axis=1))
             carry = mono[usable:]
+            seen += len(block)
+            if progress is not None:
+                progress(min(seen, f.frames), f.frames)
     return sr, np.concatenate(squares) if squares else np.zeros(0), sr / q, np.concatenate(bass) if bass else np.zeros(0)
 
 
@@ -95,7 +99,7 @@ def _curve(track, sr, squares, bass_rate, bass) -> dict:
     return {"step": STEP, "rms": norm(rms), "low": norm(low)}
 
 
-def compute_energy(folder: Path, track) -> dict | None:
+def compute_energy(folder: Path, track, *, persist: bool = True, progress=None) -> dict | None:
     """Energy of a track: from the saved file, else read the audio (about a second) and save it.
     None when the file is missing or cannot be read."""
     cached = load_energy(folder, track)
@@ -103,9 +107,14 @@ def compute_energy(folder: Path, track) -> dict | None:
         return cached
     try:
         stamp = _stamp(track)
-        energy = _curve(track, *_read(track.path))
+        samples = _read(track.path, progress) if progress is not None else _read(track.path)
+        if progress is not None:
+            progress(None, None)
+        energy = _curve(track, *samples)
     except Exception:                       # missing file, unknown format, broken file
         return None
+    if not persist:
+        return energy
     target = _cache(folder, track)
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_name(target.name + ".tmp")

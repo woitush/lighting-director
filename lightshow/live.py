@@ -26,17 +26,19 @@ import socket
 import stat
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .effects import EFFECTS, Ctx, FixtureState
+from .audience import info as audience_info
 from .crossfade import Pour, pour_home, pour_once
 from .engine import STROBE_ON_FRACTION, render, to_dmx
 from .autoloops import BANKS as AUTOLOOP_BANKS, Player, render_autoloop
 from .looks import Deck, load_bank
 from .moves import check as check_move
+from .optics import SIM_GOBOS, darken, laser_only
 from .grid import Grid
 from .export import OUT, rig_json, show_meta
-from .operator import HEAD_TARGETS, Operator, apply_operator
+from .operator import HEAD_TARGETS, Operator, apply_hands, apply_toggles
 from .palettes import PALETTES
 from .rig import Rig
 from .safety import guard, risky
@@ -56,8 +58,10 @@ DESK_STALE_S = 3.0          # the editor's player lets go of the lights this lon
 DESK_IDLE_S = 20.0          # a paused editor player holds the lights this long after your last move in it
 DESK_JUMP_S = 0.75          # a report this far from where the player should be is a jump, not drift
 AUDITION_STALE_S = 10.0     # keys shown on the stage (not recorded) are forgotten this long after the player went quiet
+TAP_PREVIEW_S = 0.05        # a safe hit should be visible even when both input edges arrive between output frames
 AUDIO_TYPES = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".wav": "audio/wav",
                ".flac": "audio/flac", ".aif": "audio/aiff", ".aiff": "audio/aiff", ".ogg": "audio/ogg"}
+EDITOR_DEMO = OUT / "demo.wav"          # your own short track for the demo; without it the demo is silent
 
 
 class Transport:
@@ -108,8 +112,32 @@ class Live:
         self.from_vdj: dict = {}
         self._music_revision, self._library_music_revision = 0, -1
         self.library_lock = threading.Lock()      # the library is read outside self.lock (it is slow)
+        self.dbs_away: list[Path] = []            # databases that are not there now (their disk is not connected)
+        self._dbs_read: dict[Path, tuple] = {}    # database -> (its date and size when read, its tracks)
+        self._dbs_lock = threading.Lock()
         from .mixer import DEFAULT as MIX_DEFAULT
         self.mix = dict(MIX_DEFAULT)              # the Występ page's live mixer (never in a show)
+        self.rhythm_mode, self.after_stop = "auto", "hold"
+        self.strobe_timing = "music"
+        self._strobe_pulse = False
+        self._beat_gain = {1: 1.0, 2: 1.0}
+        self._beat_gain_at = None
+        from .vdj_filter import FilterResponse
+        self._filter_response = FilterResponse()
+        self.filter_fallback = False
+        self._deck_accents = {}
+        self._accent_gains = {}
+        self._stop_at = None
+        self._last_runtime_playing = False
+        self._visual_colors = []
+        self._visual_hit = 0.0
+        self._visual_only = False
+        self._visual_dark = False
+        self._visual_source = None
+        self._visual_source_id = 0
+        self._preview_window = None
+        self._visual_controls = None
+        self._audience_wave = None
         from .mixer import MotionClock
         self.motion_show = MotionClock(step_max=0.5)        # the movement rate over a show (seconds)
         self.motion_loops = MotionClock(step_max=0.5)       # ... over the autoloops (bars)
@@ -119,6 +147,10 @@ class Live:
         self.style: str | None = None                 # of tracks without a saved show; None: "mój", else "bigroom"
         self.track_shows: dict[str, object] = {}      # track path -> Show (or None), made once
         self.proposal_preview: str | None = None      # track whose agent proposal plays instead of your show
+        from .playlist_review import PlaylistReview
+        self.playlist_review = PlaylistReview()
+        self.review_frame_lock = threading.Lock()   # simulator playback has its own cache and never holds the lighting lock
+        self.review_frame_cache = None
         self.track_errors: dict[str, str] = {}        # track path -> why its show could not be used
         self.pour = Pour()                            # the other deck's show while you mix (crossfade.py)
         self._making: set[str] = set()                # tracks whose shows are being made in the background
@@ -129,6 +161,9 @@ class Live:
         self._rescue = False                          # ... and the autoloops play because of that alone
         self.lamp_line = None                         # the stage lamps' line (stage_line.py); None: simulator only
         self.audio_jobs: dict[str, threading.Thread] = {}   # track path -> reading its audio in the background
+        self.analysis_progress: dict[str, dict] = {}
+        self.wave_progress: dict[str, dict] = {}
+        self.melody_jobs: dict[str, tuple[str, dict]] = {}
         from .home import HomeLights
         self.home = HomeLights.make(HOME["lights"], rig)   # Hue and Govee: the background, simulator only
         from .home_show import HomeShow
@@ -145,9 +180,11 @@ class Live:
         self.head_ways: dict[str, tuple[int, int]] = {}      # where the heads point: simulator, real lamps
         self.lamp_ways: dict[str, tuple[int, int]] = {}
         self.sim_cal = copy.deepcopy(cal)
+        self.sim_cal["head"]["gobos"] = dict(SIM_GOBOS)
         self.sim_cal.setdefault("fog", {"channel": 1, "on": 255})["verified"] = True
         # A laser without an approved setting still shows in the simulator (as a plain beam); the lamps' own
         # calibration (self.cal) never gets this entry, so the real one stays dark.
+        self.sim_cal["lasers"]["simulator"] = True
         approved = self.sim_cal["lasers"]["approved"]
         approved += [{"laser": key, "channels": {"1": 255}} for key, f in rig.fixtures.items()
                      if f.kind == "laser" and all(e.get("laser") != key for e in approved)]
@@ -168,7 +205,16 @@ class Live:
         empty = {b: [None] * 32 for b in ("1", "2", "3", "4")}
         self.looks = Deck(bank if bank is not None else empty, show.grid.seconds_per_bar)
         self.autoloops = Player(autoloops or {b: [None] * 8 for b in AUTOLOOP_BANKS})
-        self.op = Operator(show.grid.seconds_per_bar)
+        lasers = [key for key, f in rig.fixtures.items() if f.kind == "laser"]
+        off = [name for name in ("strobe", "fog") if not rig.allow[name]] + ([] if rig.allow["lasers"] else lasers)
+        self.op = Operator(show.grid.seconds_per_bar, lasers, off)
+        self.quiet = None               # pult.Quiet: dark until the next drop
+        from .pult import buttons, first_pads
+        self.buttons = buttons(self.op.lasers)
+        self.pads = first_pads(self.op.lasers)        # what each pad of the controller does (9-16: with SHIFT)
+        self.pads_down: frozenset[int] = frozenset()      # replaced, never changed: two threads read it
+        self._pad_said: tuple[str, float] | None = None       # why a pad did nothing
+        self._was_playing = False
         self.lock = threading.Lock()
         self.code = code or f"{secrets.randbelow(10000):04d}"
         self.tokens: set[str] = set()
@@ -234,6 +280,9 @@ class Live:
     def _keep_playing(self, now: float) -> None:
         """VirtualDJ went silent: the autoloops take over in the last tempo; it is back: so is the show."""
         silent = self.signal_lost(now)
+        if silent and self.pads_down:
+            self.pads_down = frozenset()
+            self.op.unplug(now)
         if silent and not self._silent and not self.autoloops.on:
             self.autoloops.on = self._rescue = True
         elif not silent and self._rescue:
@@ -254,8 +303,9 @@ class Live:
             row("Lampy sceny", self.lamp_line.working, self.lamp_line.joining, self.lamp_line.why)
         for part in self.home_out.parts if self.home_out is not None else ():
             row(part.name, part.working, part.joining, "nie odpowiadają")
-        if strips is not None:                            # they do not come back by themselves (agreed with Home Assistant)
-            row("Listwy", strips.active, strips.joining, f"{strips.why or 'nie odpowiadają'}. Wrócą po ponownym włączeniu programu.")
+        if strips is not None:
+            why = strips.why or "nie odpowiadają"
+            row("Listwy", strips.active, strips.joining, f"{why}. Nowa sesja ruszy po ponownym włączeniu programu.")
         return out
 
     def home_shown(self) -> dict:
@@ -290,7 +340,11 @@ class Live:
                 raise KeyError(key)
             if not down:
                 if action["kind"] == "hold" and key in self.audition:
-                    self._end_audition(key, now)
+                    item, pressed, _ = self.audition[key]
+                    if action["effect"] == "hit" and now - pressed < TAP_PREVIEW_S:
+                        self.audition[key] = (item, pressed, TAP_PREVIEW_S)
+                    else:
+                        self._end_audition(key, now)
                 return
             show = self.editor().show(self.desk_path)
             bar = show.grid.bar_at(self.desk.position(now))
@@ -339,20 +393,122 @@ class Live:
                 raise ValueError(f"światło wcześniej lub później: najwyżej {LEAD_MAX_MS} ms")
         with self.lock:
             self.lead = self.lead | {k: int(round(v)) for k, v in changes.items()}
-            if self.settings_path is not None:
-                part = self.settings_path.with_suffix(".tmp")
-                part.write_text(json.dumps({"lead": self.lead}, indent=1), encoding="utf-8")
-                part.replace(self.settings_path)
+            self._save_settings()
+
+    def _save_settings(self) -> None:
+        if self.settings_path is not None:
+            part = self.settings_path.with_suffix(".tmp")
+            part.write_text(json.dumps({"lead": self.lead, "pads": self.pads, "rhythm": self.rhythm_mode,
+                                        "after_stop": self.after_stop, "strobe_timing": self.strobe_timing,
+                                        "filter_fallback": self.filter_fallback}, indent=1), encoding="utf-8")
+            part.replace(self.settings_path)
 
     def load_settings(self) -> None:
+        from .pult import PADS, check_pad
         try:
-            self.set_lead(json.loads(self.settings_path.read_text(encoding="utf-8"))["lead"])
+            saved = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, AttributeError):
+            return                                    # none yet, or a broken file: the light goes with the music
+        if not isinstance(saved, dict):
+            return
+        if saved.get("rhythm") in ("auto", "a", "b"):
+            self.rhythm_mode = saved["rhythm"]
+        if saved.get("after_stop") in ("hold", "background", "blackout"):
+            self.after_stop = saved["after_stop"]
+        if saved.get("strobe_timing") in ("hz", "music"):
+            self.strobe_timing = saved["strobe_timing"]
+        self.filter_fallback = saved.get("filter_fallback") is True
+        try:                                          # before set_lead, which writes both down again
+            pads = [check_pad(pad["button"], pad["way"], self.buttons) for pad in saved["pads"]]
+            if len(pads) == len(PADS):
+                self.pads = pads
+        except (ValueError, KeyError, TypeError):
+            pass
+        try:
+            self.set_lead(saved["lead"])
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            pass                                      # none yet, or a broken file: the light goes with the music
+            pass
 
     def _ahead(self, playing: bool) -> tuple[float, float]:
         """(stage, home) seconds ahead of the music; a paused track is shown exactly where it stands."""
         return (self.lead["stage"] / 1000, self.lead["home"] / 1000) if playing else (0.0, 0.0)
+
+    def rhythm_status(self) -> dict:
+        follower = self.follower
+        state = (follower.rhythm_status(self.rhythm_mode) if follower is not None and hasattr(follower, "rhythm_status")
+                 else {"mode": self.rhythm_mode, "deck": None, "pending": None, "telemetry": {}})
+        return state | {"after_stop": self.after_stop, "lead": follower.lead if follower else None,
+                        "strobe_timing": self.strobe_timing, "filter_fallback": self.filter_fallback}
+
+    def set_rhythm(self, body: dict) -> dict:
+        with self.lock:
+            mode = body.get("mode", self.rhythm_mode)
+            stop = body.get("after_stop", self.after_stop)
+            timing = body.get("strobe_timing", self.strobe_timing)
+            fallback = body.get("filter_fallback", self.filter_fallback)
+            if (mode not in ("auto", "a", "b") or stop not in ("hold", "background", "blackout")
+                    or timing not in ("hz", "music") or type(fallback) is not bool):
+                raise ValueError("wybierz tryb rytmu, świateł po stopie i tryb strobo")
+            self.rhythm_mode, self.after_stop = mode, stop
+            self.strobe_timing = timing
+            self.filter_fallback = fallback
+            self._save_settings()
+            return self.rhythm_status()
+
+    def _deck_beat_gains(self, now: float) -> None:
+        from .vdj_accents import accent_targets
+
+        if self.follower is None:
+            return
+        elapsed = max(0.0, now - self._beat_gain_at) if self._beat_gain_at is not None else 0.0
+        self._beat_gain_at = now
+        weight = -math.expm1(-elapsed / 0.18)
+        for number, deck in self.follower.feed.decks.items():
+            target, targets = accent_targets(deck)
+            current = self._beat_gain[number]
+            value = current + weight * (target - current)
+            self._beat_gain[number] = target if abs(value - target) < 0.001 else value
+            before = self._deck_accents.get(number, {})
+            accent = {}
+            for kind, goal in targets.items():
+                start = before.get(kind, 1.0)
+                accent[kind] = goal if abs(goal - start) < .002 else start + weight * (goal - start)
+            self._deck_accents[number] = accent
+            filtered = (self._filter_response.step(number, deck, now, armed=self.filter_fallback)
+                        if hasattr(deck, "filter_fx") else {})
+            self._accent_gains[number] = {kind: gain * filtered.get(kind, 1.0) for kind, gain in accent.items()}
+
+    def _set_strobe_pulse(self, show, seconds: float, playing: bool, now: float, gains=None) -> None:
+        self._strobe_pulse = False
+        if self.strobe_timing != "music" or show is None or not playing or "strobe" not in self.op.active(now):
+            return
+        from .beats import strobe_pulse
+        track = show.track
+        if not track.get("beats"):
+            path = track.get("path")
+            if not path:
+                return
+            path = self.canonical(path)
+            found = self.audio_jobs.get(path)
+            if found is None:
+                self.read_audio(path)
+                return
+            if not getattr(found, "beats", None):
+                return
+            track = track | {"beats": found.beats}
+        self._strobe_pulse = strobe_pulse(track, show.grid.bar_at(seconds), show.grid.seconds_per_bar, gains=gains)
+
+    def preview_window(self):
+        if self._preview_window is None:
+            from .preview_window import PreviewWindow
+            self._preview_window = PreviewWindow()
+        return self._preview_window
+
+    def visual_controls(self):
+        if self._visual_controls is None:
+            from .preview_window import VisualControls
+            self._visual_controls = VisualControls()
+        return self._visual_controls
 
     def _desk_base(self, now: float):
         """(frame, seconds, bar) of the editor's track where its player stands (paused too)."""
@@ -391,17 +547,28 @@ class Live:
                         pass
                 stage, home = self._ahead(self.desk.playing)
                 self._rest(base, self.desk.playing)
-                return self._finish(base, bar, seconds, now, ahead=self._show_ahead(show, seconds - stage + home, None), home=self._desk_home(seconds - stage + home))
+                own = self._desk_home(seconds - stage + home)
+                self._set_strobe_pulse(own and own[0], seconds, self.desk.playing, now)
+                quiet = self._still_quiet(self.desk_path, own and own[0], bar)
+                return self._finish(base, bar, seconds, now, ahead=self._show_ahead(show, seconds - stage + home, None), home=own, quiet=quiet)
             stage, at_home = self._ahead(self.transport.playing)
             seconds = self._position(now) + stage
             bar = self._looks_bar(seconds, now)
             beat_seconds = now                        # strobes go by real time: a deck running faster does not strobe faster
             clock, self._bar_s = now if self.transport.playing else None, self._grid().seconds_per_bar
             mix = self.mix
+            self._deck_beat_gains(now)
             beside = self.follower.other(now) if self.follower is not None else None
             self._prepare_decks()
             free = self._free_track()
             track_show = self._track_show(free) if free else None
+            rhythm = (self.follower.rhythm(now, self.rhythm_mode)
+                      if self.follower is not None and hasattr(self.follower, "rhythm") and self.transport.playing else None)
+            rhythm_other = bool(beside and rhythm == beside[0] and self._ready_show(beside[1]) is not None)
+            main_deck = self.follower.lead if self.follower else None
+            main_gain = self._beat_gain.get(main_deck, 1.0)
+            main_mix = mix | {"beat_accents": not rhythm_other, "beat_gain": main_gain,
+                              "accent_gain": self._accent_gains.get(main_deck)}
             if free and free != self.free_path:
                 # A new track: its generated (or saved) show plays; without one the autoloops start.
                 self.free_path = free
@@ -424,12 +591,12 @@ class Live:
                 base = self._backdrop_frame()
             elif self.preview is None and not free:
                 ahead = self.motion_show.offset_at(seconds, mix["move_rate"], "own")
-                base = render(self.show, self.rig, seconds, mix=mix | {"motion_offset": ahead}, clock=clock)
+                base = render(self.show, self.rig, seconds, mix=main_mix | {"motion_offset": ahead}, clock=clock)
                 coming = self.show
             elif self.preview is None and track_show is not None:
                 try:
                     ahead = self.motion_show.offset_at(seconds, mix["move_rate"], free)
-                    base = render(track_show, self.rig, seconds, mix=mix | {"motion_offset": ahead}, clock=clock)
+                    base = render(track_show, self.rig, seconds, mix=main_mix | {"motion_offset": ahead}, clock=clock)
                     coming = track_show
                 except Exception as error:            # one bad show must never stop the lights
                     self._broken(free, f"pokaz tego utworu ma błąd ({error!r})")
@@ -439,20 +606,212 @@ class Live:
             over = None
             if coming is not None and self.transport.playing:
                 self._rest_strobe(base, free or "own", coming.grid.seconds_per_bar, now)
-                over = self._over(beside, mix, now) if beside else None
+                over = self._over(beside, mix, now, rhythm_other=rhythm_other, split_rhythm=rhythm is not None) if beside else None
             if over is None:
                 self.pour.forget()
             else:
                 self.pour.into(base, over["frame"], over["share"], self.rig, now)
+            strobe_show = over["show"] if over is not None and rhythm_other else track_show if free else self.show
+            strobe_seconds = over["seconds"] if over is not None and rhythm_other else seconds
+            strobe_deck = rhythm if over is not None and rhythm_other else main_deck
+            self._set_strobe_pulse(strobe_show, strobe_seconds, self.transport.playing and not self._silent,
+                                   now, self._accent_gains.get(strobe_deck))
             self._rest(base, self.transport.playing)
+            if self.transport.playing and not self._silent:
+                self._stop_at = None
+            elif self._last_runtime_playing and not self.transport.playing and self.follower is not None:
+                self._stop_at = now
+            self._last_runtime_playing = self.transport.playing
+            show_stop = (self._stop_at is not None and self.preview is None and not self.backdrop and playing_loop is None)
+            if show_stop and self.after_stop == "background":
+                progress = min(1.0, max(0.0, now - self._stop_at))
+                for key, state in base.items():
+                    target = 0.12 if self.rig.fixtures[key].kind in ("par", "par_uv") else 0.0
+                    state.intensity = (1 - progress) * state.intensity + progress * target
+                    state.strobe_hz, state.uv = 0.0, 0.0
+                    if self.rig.fixtures[key].kind in ("laser", "fog"):
+                        state.intensity = 0.0
+            known = track_show if free else self.show
+            quiet = self._still_quiet(free, known, known.grid.bar_at(seconds) if known is not None else bar)
             # The mixer is for the show: not over the head preview (Pozycje) or the looks' plain backdrop.
             return self._finish(base, bar, beat_seconds, now, seconds,
                                 mixed=self.preview is None and not self.backdrop,
-                                ahead=self._show_ahead(coming if self.transport.playing else None, seconds - stage + at_home, mix),
-                                home=(coming, seconds - stage + at_home, mix, ()) if coming is not None else None, over=over)
+                                ahead=self._show_ahead(coming if self.transport.playing else None, seconds - stage + at_home, main_mix),
+                                home=(coming, seconds - stage + at_home, mix, ()) if coming is not None else None, over=over,
+                                quiet=quiet and (lambda later_bar: self.quiet is not None and self.quiet.lasts(free, known, later_bar)),
+                                stop_dark=show_stop and self.after_stop == "blackout")
+
+    # ---- the desk (pult.py)
+    def _on_deck(self, now: float):
+        """(track, its show, bar) the lights follow now; the show is None when nobody knows it."""
+        if self.desk_active(now):
+            try:
+                show = self.editor().show(self.desk_path)
+            except Exception:                         # noqa: BLE001 — _desk_base has told what is wrong with it
+                return self.desk_path, None, 1.0
+            return self.desk_path, show, show.grid.bar_at(self.desk.position(now) + self._ahead(self.desk.playing)[0])
+        free = self._free_track()
+        show = self._track_show(free) if free else self.show
+        seconds = self._position(now) + self._ahead(self.transport.playing)[0]
+        return free, show, show.grid.bar_at(seconds) if show is not None else 1.0
+
+    def quiet_until_drop(self, on: bool, now: float) -> None:
+        """Everything but Hue goes dark; at the start of the next drop the light comes back by itself."""
+        from .pult import Quiet, knows_drops, section_at
+        with self.lock:
+            if not on:
+                self.quiet = None
+                return
+            track, show, bar = self._on_deck(now)
+            if not knows_drops(show):
+                raise ValueError("nie znam dropów tego utworu")
+            self.quiet = Quiet(track, section_at(show, bar))
+
+    def _still_quiet(self, track, show, bar: float) -> bool:
+        if self.quiet is not None and not self.quiet.step(track, show, bar):
+            self.quiet = None
+        return self.quiet is not None
+
+    def buttons_now(self, now: float) -> list[dict]:
+        """Every button of the desk with its state, for whoever shows them (the Stream Deck, the pads' window)."""
+        with self.lock:
+            status = self.op.status(now)
+            quiet, loop = self.quiet is not None, self.autoloops.on and not self.loops_by_itself and not self._rescue
+            name = self.autoloops.status(self._looks_bar(self._position(now), now))["name"] if loop else None
+        out = []
+        for key, about in self.buttons.items():
+            group, _, which = key.partition(":")
+            on, text = False, ""
+            if key in status["holds"]:
+                hold = status["holds"][key]
+                on = hold["on"]
+                text = f"przerwa {math.ceil(hold['pause_s'])} s" if not on and hold["pause_s"] > 0 else "włączone" if on else ""
+            elif key == "quiet":
+                on, text = quiet, "do dropu" if quiet else ""
+            elif key == "loop":
+                on, text = loop, name or ""
+            elif group == "mute":
+                on = which in status["muted"]
+                text = "wyciszone" if on else "gra"
+            elif group in ("palette", "heads"):
+                on = status[group] == which
+            out.append({"id": key, **about, "on": on, "text": text,
+                        "state": "on" if on else "pause" if text.startswith("przerwa") else "off"})
+        return out
+
+    def pult(self, name: str, do: str, now: float, wired: bool = False) -> tuple[bool, str | None]:
+        """Press a button of the desk from outside the page: (is it on now, why it was refused or None)."""
+        from .pult import DOES
+        if name not in self.buttons:
+            raise ValueError(f"nie ma takiego przycisku: {name}")
+        if do not in DOES:
+            raise ValueError(f"„do”: jedno z {', '.join(DOES)}")
+        if name in self.op.limits:
+            with self.lock:
+                on = name in self.op.active(now)
+                latched = on and self.op.holds[name].latched
+                reason = None
+                if do == "keep":
+                    self.op.keepalive(name, now)
+                elif do == "up":
+                    if on and not latched:
+                        self.op.release(name, now)
+                elif do == "off" or do == "toggle" and on or do == "down" and latched:
+                    self.op.release(name, now)
+                else:
+                    reason = self.op.press(name, now, latch=do != "down", wired=wired and do == "down")
+                return name in self.op.active(now), reason
+        if do in ("keep", "up"):
+            return self._is_on(name), None
+        want = {"on": True, "off": False}.get(do, not self._is_on(name))
+        group, _, which = name.partition(":")
+        try:
+            if name == "quiet":
+                self.quiet_until_drop(want, now)
+            elif name == "loop":                      # every press is another one; "off" goes back to the show
+                self.leave_loops() if do == "off" else self.another_loop()
+            elif do != "off" and name == "loop_off":
+                self.leave_loops()
+            elif do != "off" and name == "let_go":
+                self.let_go_of_everything(now)
+            elif group == "mute":
+                with self.lock:
+                    self.op.mute(which, want)
+            elif group in ("palette", "heads"):
+                with self.lock:
+                    if want or self._is_on(name):
+                        self.op.set(**{group: which if want else None})
+        except ValueError as error:
+            return self._is_on(name), str(error)
+        return self._is_on(name), None
+
+    def _is_on(self, name: str) -> bool:
+        group, _, which = name.partition(":")
+        return {"quiet": self.quiet is not None, "loop": self.autoloops.on and not self.loops_by_itself and not self._rescue,
+                "mute": which in self.op.muted, "palette": self.op.palette == which, "heads": self.op.heads == which}.get(group, False)
+
+    def set_pad(self, number, button: str | None, way: str) -> None:
+        """What a pad does from now on."""
+        from .pult import check_pad
+        if isinstance(number, bool) or not isinstance(number, int) or not 1 <= number <= len(self.pads):
+            raise ValueError("nie ma takiego padu")
+        pad = check_pad(button, way, self.buttons)
+        with self.lock:
+            self.op.unplug(self.clock())              # what it held under the old name
+            self.pads[number - 1] = pad
+            self._save_settings()
+
+    def pad(self, number: int, down: bool, now: float) -> None:
+        """A pad of the controller was pressed or let go (VirtualDJ tells). It never stops the lights or the music's time."""
+        if down == (number in self.pads_down):
+            return                                    # said twice, or VirtualDJ's first word: "nothing is pressed"
+        self.pads_down = self.pads_down | {number} if down else self.pads_down - {number}
+        does = self.pads[number - 1]
+        if does["button"] is None or not down and does["way"] == "click":
+            return
+        do = "toggle" if does["way"] == "click" else "down" if down else "up"
+        try:
+            _, reason = self.pult(does["button"], do, now, wired=True)
+        except Exception as error:                    # noqa: BLE001
+            reason = f"błąd ({error!r})"
+        if reason:
+            self._pad_said = (f"{self.buttons[does['button']]['label']}: {reason}", now)
+
+    def another_loop(self) -> None:
+        """A loop instead of the show; the next one when loops play already."""
+        with self.lock:
+            if not self.autoloops._slots():
+                raise ValueError("nie ma żadnego loopa")
+            self.loops_by_itself = self._rescue = False
+            self.autoloops.next()
+            self.autoloops.on, self.autoloops.phrase = True, None
+
+    def leave_loops(self) -> None:
+        with self.lock:
+            self._leave_loops()
+
+    def _leave_loops(self) -> None:
+        """Back to the show. Where there is none (or VirtualDJ is silent) the loops start again by themselves."""
+        if self.autoloops.on and not self.loops_by_itself and not self._rescue:
+            self.autoloops.stop()
+            self.free_path, self._silent = None, False
+
+    def let_go_of_everything(self, now: float) -> None:
+        """"Puść wszystko": back to the show at once, whatever is held, switched on, muted or shown instead of it."""
+        with self.lock:
+            self.op.let_go(now)
+            self.looks.clear()
+            self.quiet = self.preview = None
+            self._leave_loops()
 
     def _rest(self, base: dict, playing: bool) -> None:
-        """While the music stands, no smoke and no laser of the show stays on; a laser key that is held still shows."""
+        """While the music stands, no smoke and no laser of the show stays on; a laser key that is held still shows.
+        A laser switched on in Występ goes out when the music stops (nobody leaves it on for the night)."""
+        if self._was_playing and not playing:
+            for key in self.op.lasers:
+                if key in self.op.holds and self.op.holds[key].latched:
+                    del self.op.holds[key]
+        self._was_playing = playing
         if playing:
             return
         held = {entry[0].params.get("laser") for entry in self.audition.values()}
@@ -461,31 +820,41 @@ class Live:
                 state.intensity = 0.0
 
     # ---- two decks at once
-    def _over(self, beside: tuple, mix: dict, now: float) -> dict | None:
+    def _over(self, beside: tuple, mix: dict, now: float, *, rhythm_other=False, split_rhythm=False) -> dict | None:
         """The show of the deck that does not lead, at its own place in its own track; None: nothing to pour in."""
-        _, path, seconds, share = beside
+        deck, path, seconds, share = beside
         seconds += self._ahead(self.transport.playing)[0]
         show = self._ready_show(path)
         if show is None:
             return None
         try:
-            frame = render(show, self.rig, seconds, mix=mix)
+            mix = mix | {"beat_gain": self._beat_gain[deck], "accent_gain": self._accent_gains.get(deck), "allow_laser_only": False}
+            accent_mix = mix | {"beat_accents": False} if split_rhythm else mix
+            frame = render(show, self.rig, seconds, mix=accent_mix)
+            rhythm_frame = (render(show, self.rig, seconds, mix=mix) if rhythm_other and show.track.get("sense")
+                            and show.track.get("beats") and not show.track.get("auto_mute") else None)
         except Exception as error:                    # noqa: BLE001 — a bad show beside never stops the leading one
             path = self.canonical(path)
             self.track_errors[path], self.track_shows[path] = f"pokaz tego utworu ma błąd ({error!r})", None
             return None
-        self.pour.soften(path, frame, now, self._home_own((show, seconds, mix, ()), now))
-        return {"show": show, "seconds": seconds, "share": share, "frame": frame, "mix": mix}
+        home = self._home_own((show, seconds, mix, ()), now)
+        if rhythm_frame is not None:
+            self.pour.soften(path, frame, now, home, rhythm_frame=rhythm_frame)
+        else:
+            self.pour.soften(path, frame, now, home)
+        return {"show": show, "seconds": seconds, "share": share, "frame": frame,
+                "mix": mix if rhythm_other else accent_mix}
 
     def _rest_strobe(self, base: dict, track: str, seconds_per_bar: float, now: float) -> None:
         """The pause after a strobe holds across tracks too: the next show's strobe waits it out as a steady light.
         The owner's own strobes neither wait nor make the others wait."""
-        flashing = [state for state in base.values() if state.strobe_hz > 0 and not state.own_strobe]
+        flashing = [state for state in base.values() if (state.strobe_hz > 0 or state.music_strobe) and not state.own_strobe]
         if not flashing:
             return
         last = self._strobed
         if last is not None and last[0] != track and 0 <= now - last[1] < STROBE_MIN_GAP_BARS * seconds_per_bar:
             for state in flashing:
+                state.music_strobe = False
                 state.strobe_hz, state.intensity = 0.0, STROBE_ON_FRACTION
             return
         self._strobed = (track, now)
@@ -566,11 +935,15 @@ class Live:
             return None
         return show, seconds, None, [entry[0] for entry in self.audition.values()]
 
+    def preview_ambient(self, frame: dict, ambient: dict) -> dict:
+        dark = laser_only(frame)
+        if dark:
+            ambient = dict.fromkeys(self.home.now, (0.0, 0.0, 0.0))
+        return {"home": self.home.bytes(self.home.target(frame, ambient)), "laser_only": dark}
+
     def _home_own(self, home, now: float) -> dict:
         """The home lamps' own part of the show (home_show.py) under the operator's hand; {}: they follow the stage,
-        as they do under looks, a flash or a head preview. A blackout is theirs too, whatever else is held."""
-        if "blackout" in self.op.active(now):
-            return dict.fromkeys(self.home.now, (0.0, 0.0, 0.0))
+        as they do under looks, a flash or a head preview. Mutes and the dark come after it (_home_hand)."""
         if home is None or self.preview is not None or "flash" in self.op.active(now) \
                 or any(not entry.hidden for entry in self.looks.active.values()):
             return {}
@@ -591,71 +964,104 @@ class Live:
         return {key: tuple(self.op.master * v for v in rgb) for key, rgb in own.items()}
 
     def _finish(self, base: dict, bar: float, beat_seconds: float, now: float, seconds: float | None = None,
-                mixed: bool = False, ahead=None, home=None, over: dict | None = None):
-        """Head preview, looks, the live mixer (mixed: not while Edycja plays) and the operator over a frame;
+                mixed: bool = False, ahead=None, home=None, over: dict | None = None, quiet=False,
+                stop_dark: bool = False):
+        """Head preview, looks, the live mixer (mixed: not while Edycja plays) and the operator over a frame. quiet: "Cisza do dropu" (or what tells it for a later bar);
         (simulator frame, lamp frame). Under self.lock."""
         if self.preview is not None:
             params = self.preview | {"level": 0.9, "color": "#ffffff"}
             preview_bar = bar if seconds is None else self._preview_bar(seconds, now)
             EFFECTS["move"](Ctx(self.rig, base, params, preview_bar, None))
-        state = self._layers(base, bar, beat_seconds, now, mixed)
+        state = self._layers(base, bar, beat_seconds, now, mixed, bool(quiet))
+        lasers = laser_only(state)
+        if stop_dark or lasers:
+            darken(state, self.rig, keep_lasers=lasers and not stop_dark)
         self.warden.step(state, self.rig, now, self._bar_s)
-        if self.op.master <= 0:                       # a laser cannot be dimmed, but "everything dark" means it too
-            for key, fixture in self.rig.fixtures.items():
-                if fixture.kind == "laser":
-                    state[key].intensity = 0.0
+        if stop_dark or lasers:
+            darken(state, self.rig, keep_lasers=lasers and not stop_dark)
         # The operator's strobe switches the lamps on and off itself: the home lamps wait it out.
         own = self._home_own(home, now)
         if over is not None:
-            own = pour_home(own, self.pour.soft_home, over["share"], self.home.target(state))
-        self.home.step(state, now, hold="strobe" in self.op.active(now) and "blackout" not in self.op.active(now), own=own)
+            own = pour_home(own, self.pour.soft_home, over["share"], self._follow)
+        own, closed = self._home_hand(own, now, mixed, bool(quiet))
+        if stop_dark or lasers:
+            own, closed = dict.fromkeys(self.home.now, (0.0, 0.0, 0.0)), True
+            self.home.now.update(own)
+        else:
+            self.home.step(state, now, hold="strobe" in self.op.active(now) and not closed, own=own)
         if self.home_out is not None:
             self.home_out.see(self.home.now)
         if self.ha is not None:
             self.ha.see(state, now, own)
-            self._ha_ahead(ahead, now, mixed, home, over)
+            if blackout := getattr(self.ha, "blackout", None):
+                blackout(stop_dark or lasers)
+            self._ha_ahead(ahead if not stop_dark else None, now, mixed, home, over, quiet, closed)
+        if self.subscribers:
+            colors = sorted(((s.intensity, key, s.color) for key, s in state.items()
+                             if s.intensity > 0.015 and self.rig.fixtures[key].kind not in ("laser", "fog")), reverse=True)
+            self._visual_colors = list(dict.fromkeys("#" + "".join(f"{round(min(1.0, max(0.0, c)) * 255):02x}" for c in rgb)
+                                                    for _, _, rgb in colors))[:3]
+            self._visual_hit = round(colors[0][0], 3) if colors else 0.0
+            self._visual_only = lasers
+            from .visual_cues import programmed_dark
+            programmed = False
+            if home is not None and not colors:
+                show, _, _, extra = home
+                programmed = any(item.effect == "blackout" for item in extra) or programmed_dark(show, self.rig, bar)
+            self._visual_dark = bool(stop_dark or quiet or "blackout" in self.op.active(now) or programmed)
         sim = to_dmx(state, self.rig, self.sim_cal, self.head_ways)
         lamps = guard(to_dmx(state, self.rig, self.cal, self.lamp_ways), self.cal, self.rig)
         if self.smoke is not None and self.rig.fog:
             self.smoke.step(lamps[self.rig.fixtures[self.rig.fog].start + self.cal["fog"]["channel"] - 2] / 255, now)
         return sim, lamps
 
-    def _layers(self, base: dict, bar: float, beat_seconds: float, now: float, mixed: bool) -> dict:
-        """Looks, the live mixer and the operator over the show's frame."""
+    def _home_hand(self, own: dict, now: float, mixed: bool, quiet: bool) -> tuple[dict, bool]:
+        """(the home lamps' colours after the desk, is the desk keeping them dark): a blackout and a muted "Dom" take
+        them all, "Cisza do dropu" all but Hue."""
+        from .pult import KEPT
+        dark = dict.fromkeys(self.home.now, (0.0, 0.0, 0.0))
+        if "blackout" in self.op.active(now) or mixed and "home" in self.op.muted:
+            return dark, True
+        if not quiet:
+            return own, False
+        for lamp in self.home.lamps:
+            if lamp["kind"] in KEPT:
+                key = lamp["key"]
+                dark[key] = own.get(key) or self._follow.get(key) or self.home.now[key]
+        return dark, True
+
+    def _layers(self, base: dict, bar: float, beat_seconds: float, now: float, mixed: bool, quiet: bool = False) -> dict:
+        """Looks, the live mixer and the operator over the show's frame. What the home lamps would follow, before the
+        desk mutes or darkens anything, is left in self._follow."""
         self.looks.apply(base, self.rig, bar, beat_seconds, now, self.mix["strobe_rate"] if mixed else 1.0)
         if mixed:
             from .mixer import apply_groups
             apply_groups(base, self.mix)              # before the operator: the safety rules come last
-        own_uv = {key: s.uv for key, s in base.items() if s.uv > 0}
-        state = apply_operator(base, self.op, self.rig, now)
-        fog = self.rig.fog
-        if "blackout" in self.op.active(now):
-            if fog:
-                state[fog].intensity = 0.0            # the way to stop everything at once
-        else:
-            for key, uv in own_uv.items():             # the show's own UV, beside the operator's switch
-                state[key].uv = max(state[key].uv, uv * self.op.master)
-        if not self.mix["lasers"]:
-            for key, fixture in self.rig.fixtures.items():
-                if fixture.kind == "laser":
-                    state[key].intensity = 0.0
-        if fog and "fog" in self.op.active(now):
-            state[fog].intensity *= self.mix["fog"]
+        apply_toggles(base, self.op, self.rig)
+        self._follow = self.home.target(base) if self.home.lamps else {}
+        muted = self.op.muted if mixed else self.op.muted & {"lasers"}       # in Edycja you see the show itself
+        state = apply_hands(base, self.op, self.rig, now, muted, quiet,
+                            strobe_pulse=self._strobe_pulse if self.strobe_timing == "music" else None)
+        if self.rig.fog and "fog" in self.op.active(now):
+            state[self.rig.fog].intensity *= self.mix["fog"]
         return state
 
-    def _ha_ahead(self, ahead, now: float, mixed: bool, home=None, over: dict | None = None) -> None:
+    def _ha_ahead(self, ahead, now: float, mixed: bool, home=None, over: dict | None = None, quiet=False, closed: bool = False) -> None:
         """What the strips will need in a moment; a problem here only means they follow without the head start."""
         def frame(later):
             base, bar, seconds, beat, show = ahead(later)
+            still = quiet(bar) if callable(quiet) else bool(quiet)
             own = self._home_own((show, seconds, home[2], home[3]) if home else None, now)
             if over is None:
-                return self._layers(base, bar, seconds, now, mixed), beat, own
+                state = self._layers(base, bar, seconds, now, mixed, still)
+                return state, beat, self._home_hand(own, now, mixed, still)[0], laser_only(state)
             at = over["seconds"] + later
             pour_once(base, render(over["show"], self.rig, at, mix=over["mix"]), over["share"], self.rig)
-            state = self._layers(base, bar, seconds, now, mixed)
+            state = self._layers(base, bar, seconds, now, mixed, still)
             theirs = self._home_own((over["show"], at, over["mix"], ()), now)
-            return state, beat, pour_home(own, theirs, over["share"], self.home.target(state))
-        if "blackout" not in self.op.active(now) and self.op.active(now) & {"strobe", "flash"}:     # a moment of the operator's: the strips keep their colour
+            own = pour_home(own, theirs, over["share"], self._follow)
+            return state, beat, self._home_hand(own, now, mixed, still)[0], laser_only(state)
+        if not closed and self.op.active(now) & {"strobe", "flash"}:     # a moment of the operator's: the strips keep their colour
             return
         try:
             self.ha.look(None if ahead is None or self.preview is not None else frame)
@@ -690,6 +1096,60 @@ class Live:
         if grid is None:
             grid = Grid(bpm=self.follower.bpm() or self.show.grid.bpm, first_beat=0.0)
         return grid
+
+    def refresh_tracks(self) -> bool:
+        """Read again the VirtualDJ databases that changed; True: there is something new. Never under self.lock.
+        A disk may be connected after the program started, and VirtualDJ may scan a track meanwhile. A database that
+        is away or half-written keeps the tracks it gave before."""
+        from .vdj_db import load_tracks
+        with self._dbs_lock:
+            away, fresh = [], False
+            for db in map(Path, self.library_dbs):
+                try:
+                    stat = db.stat()
+                except OSError:
+                    away.append(db)
+                    continue
+                stamp = (stat.st_mtime_ns, stat.st_size)
+                if db in self._dbs_read and self._dbs_read[db][0] == stamp:
+                    continue
+                try:
+                    self._dbs_read[db] = (stamp, load_tracks(db))
+                    fresh = True
+                except Exception:                     # noqa: BLE001 — VirtualDJ is writing it: next time
+                    continue
+            self.dbs_away = away
+            if not fresh:
+                return False
+            tracks: dict = {}
+            own = Path(self.music.database) if self.music is not None else None
+            read = [db for db in map(Path, self.library_dbs) if db in self._dbs_read and db != own]
+            for db in reversed(read):                 # the first base wins; what was heard from plain folders joins below
+                tracks |= self._dbs_read[db][1]
+            with self.lock:
+                if not read:
+                    tracks = self.from_vdj
+                self.from_vdj = tracks
+                self.tracks = {**(self.music.tracks() if self.music is not None else {}), **tracks}
+                self.grids = {key: track.grid for key, track in self.tracks.items()}
+                self.found.clear()
+                self._forgot += 1                     # a show being made now does not know the new tracks
+                for path in [p for p, show in self.track_shows.items() if show is None and p not in self.track_errors]:
+                    del self.track_shows[path]
+            self._library_at = -1e9
+            return True
+
+    def watch_tracks(self, every: float = 10.0) -> None:
+        """Looks at the databases every few seconds, in the background."""
+        def work():
+            while True:
+                time.sleep(every)
+                try:
+                    if self.refresh_tracks():
+                        print(f"Baza VirtualDJ wczytana ponownie: siatka rytmu znana dla {len(self.grids)} utworów.", flush=True)
+                except Exception as error:            # noqa: BLE001 — the lights go on with the tracks known so far
+                    print(f"Nie udało się sprawdzić bazy VirtualDJ ({error!r}).", flush=True)
+        threading.Thread(target=work, name="vdj-base", daemon=True).start()
 
     def library(self):
         from .proposals import Library
@@ -727,6 +1187,42 @@ class Live:
             part.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
             part.replace(saved)
         self.forget_track(path)
+
+    def playlist_review_frame(self, path: str, version: str, bar: float) -> dict:
+        """Render a reviewed show without changing the transport, preview selection, or physical outputs."""
+        from .analysis import _manual_path
+        from .vdj_db import find
+
+        if not math.isfinite(bar) or bar < 1:
+            raise ValueError("podaj takt od 1")
+        lib = self.library()
+        track = find(lib.tracks, path)
+        if track is None:
+            raise ValueError("tego utworu nie ma w bibliotece z siatką rytmu")
+        path = track.path or path
+        original = version == "original"
+        watched = [lib._saved(path), _manual_path(lib.analysis_dir, path)] if original else [lib._proposal(path)]
+
+        def revision(file):
+            try:
+                stamp = file.stat()
+                return stamp.st_mtime_ns, stamp.st_size, stamp.st_ino
+            except FileNotFoundError:
+                return None
+
+        with self.review_frame_lock:
+            key = (path, version, tuple(map(revision, watched)), self._forgot if original else None)
+            if self.review_frame_cache is None or self.review_frame_cache[0] != key:
+                # This cache may memoize palette samples independently of the Home output loop.
+                from .home_show import HomeShow
+                self.review_frame_cache = (key, lib.review_show(path, version), HomeShow(self.home.lamps, self.rig))
+            _, show, home = self.review_frame_cache
+            if bar >= max((s["end_bar"] for s in show.track.get("sections", [])), default=math.inf):
+                raise ValueError("takt wykracza poza utwór")
+            frame = render(show, self.rig, show.grid.seconds_at(bar))
+            ambient = home.shine(show, bar, now=time.monotonic())
+            return {"bar": bar, "dmx": base64.b64encode(to_dmx(frame, self.rig, self.sim_cal)).decode(),
+                    **self.preview_ambient(frame, ambient)}
 
     def canonical(self, path: str) -> str:
         """The track's path as the VirtualDJ database has it (VirtualDJ may send it cut or mangled)."""
@@ -794,7 +1290,9 @@ class Live:
         if heard is None:
             self.read_audio(path)              # the hits join in as soon as the track was listened to
         else:
-            show.track |= {"sense": beats.DEFAULT, "beats": heard}
+            show.track |= {"sense": beats.DEFAULT, "beats": heard, "auto_strobe_music": True}
+        from .dynamics import plan
+        plan(show, self.rig)
         return show
 
     def read_audio(self, path: str) -> None:
@@ -807,13 +1305,26 @@ class Live:
         if track is None or path in self.audio_jobs:
             return
 
+        def update(phase, completed=None, total=None):
+            self.analysis_progress[path] = {"phase": phase, "completed": completed, "total": total}
+
         def work():
             from . import beats
-            heard = beats.load(self.analysis_dir, path, track.grid, make=True)
-            if compute_energy(self.analysis_dir, track) is None and heard is None:
-                self.audio_jobs.pop(path, None)       # not read (its disk is away): the next time tries again
+            update("rhythm")
+            heard = beats.load(self.analysis_dir, path, track.grid, make=True,
+                               progress=lambda step, a, b: update("rhythm", a, b) if step == "decode" else None)
+            update("energy")
+            try:
+                energy = compute_energy(self.analysis_dir, track, progress=lambda a, b: update("energy", a, b))
+            except OSError:
+                energy = None                   # the cache volume can disappear after reading the audio
+            if energy is None and heard is None:
+                with self.lock:
+                    update("unavailable")
+                    self.audio_jobs.pop(path, None)   # not read (its disk is away): the next time tries again
                 return
             with self.lock:
+                job.beats = heard
                 from .analysis import track_slug
                 generated = not (Path(self.shows_dir) / f"{track_slug(path)}.json").is_file()
                 editing = getattr(self, "_editor", None) is not None and any(
@@ -821,10 +1332,46 @@ class Live:
                 if generated and not editing:
                     self._forgot += 1
                     self.track_shows.pop(path, None)
+                update("ready")
 
         job = threading.Thread(target=work, name="audio", daemon=True)
         self.audio_jobs[path] = job
+        update("queued")
         job.start()
+
+    def read_melody(self, path: str) -> str:
+        """Request the deeper analysis used for comparing refrains, outside the render lock."""
+        from .audio import _stamp
+        from .hearing import compute_heard
+        from .vdj_db import find
+
+        path = self.canonical(path)
+        track = find(self.tracks, path)
+        if track is None:
+            return "unavailable"
+        status, previous_stamp = self.melody_jobs.get(path, (None, None))
+        if status == "pending":
+            return status
+        try:
+            stamp = _stamp(track)
+        except OSError:
+            return "unavailable"
+        if status == "unavailable" and previous_stamp == stamp:
+            return status
+        self.melody_jobs[path] = ("pending", stamp)
+
+        def work():
+            result = None
+            try:
+                result = compute_heard(self.analysis_dir, track)
+            except OSError:
+                pass
+            finally:
+                with self.lock:
+                    self.melody_jobs[path] = ("ready" if result else "unavailable", stamp)
+
+        threading.Thread(target=work, name="melody", daemon=True).start()
+        return "pending"
 
     def editor(self):
         if getattr(self, "_editor", None) is None:
@@ -915,7 +1462,9 @@ class Live:
     def event(self, now: float, sim: bytes | None) -> str:
         with self.lock:
             seconds = self._position(now)
-            status = self.op.status(now)
+            status = self.op.status(now) | {"quiet": self.quiet is not None}
+            said = self._pad_said
+            pads = {"down": sorted(self.pads_down), "note": said[0] if said and 0 <= now - said[1] < 3 else None}
             playing = self.transport.playing
             note = self.follower.note() if self.follower else None
             if self._silent:
@@ -931,24 +1480,104 @@ class Live:
             looks_bar = self._looks_bar(seconds, now)
             backdrop = self.backdrop
             autoloop = self.autoloops.status(looks_bar)
+            autoloop["by_you"] = autoloop["on"] and not self.loops_by_itself and not self._rescue
             track = self._track(now)
             bar = self.show.grid.bar_at(seconds)
+            visual_show, visual_bar = self.show if track is None else None, looks_bar
             desk, on_air, mixing = None, self.vdj_on_air(), self._mixing()
             if self.desk_active(now):
                 # The editor's player drives the lights: its track, time and bar (Występ says so).
                 seconds, playing = self.desk.position(now), self.desk.playing
                 name = Path(self.desk_path.replace("\\", "/")).name
                 try:
-                    grid = self.editor().show(self.desk_path).grid
+                    visual_show = self.editor().show(self.desk_path)
+                    grid = visual_show.grid
                 except Exception:
                     grid = self.show.grid
                 bar = looks_bar = grid.bar_at(seconds)
+                visual_bar = bar
                 track = {"name": name, "bpm": round(grid.bpm, 2), "grid": True, "show": True, "desk": True}
                 desk = {"name": name, "path": self.desk_path, "t": round(seconds, 3), "playing": playing}
-        body = {"track": track, "t": round(seconds, 3), "bar": round(bar, 3), "desk": desk, "vdj_on_air": on_air, "mixing": mixing,
+            rhythm = self.rhythm_status()
+            audience_path, other_path = None, None
+            audience_grid = self.show.grid
+            length = None
+            if desk:
+                audience_path, audience_grid = self.desk_path, grid
+            elif self.follower is not None and self.follower.path:
+                path = self.follower.path
+                audience_path = path
+                visual_show = self.show if self.follower.on_show_track() else self._ready_show(path)
+                audience_grid = visual_show.grid if visual_show is not None else self._grid()
+                if mixing:
+                    other_path = next((d["name"] for d in mixing["decks"] if not d["lead"] and d["share"] >= 0.13), None)
+            elif self.follower is None:
+                audience_path = self.show.track.get("path")
+            if audience_path:
+                from .vdj_db import find
+                audience_row = find(self.tracks, audience_path)
+                if audience_row is not None:
+                    length, audience_path = audience_row.length_s, audience_row.path or audience_path
+            if not length and visual_show is not None:
+                length = visual_show.track.get("length_s")
+            stage_bpm = (self.follower.bpm() if self.follower is not None and not desk else None) or audience_grid.bpm
+            section, audience = audience_info(visual_show, audience_grid, seconds, stage_bpm, length, audience_path, playing, other_path)
+            if audience_path:
+                wave = self._audience_wave
+                if wave is None or wave[1] != audience_path:
+                    wave = (secrets.token_urlsafe(12), audience_path, audience_grid, length)
+                    self._audience_wave = wave
+                elif wave[2:] != (audience_grid, length):
+                    self._audience_wave = (wave[0], audience_path, audience_grid, length)
+                audience |= {"wave_id": wave[0], "position_s": round(seconds, 3),
+                             "rate": stage_bpm / audience_grid.bpm if audience_grid.bpm > 0 else 1}
+            else:
+                self._audience_wave = None
+            bpm = stage_bpm
+            sound_show = visual_show
+            accent_path = audience_path
+            accent_deck = self.follower.lead if self.follower is not None and not desk else None
+            stage_ahead, _ = self._ahead(playing)
+            manual_bar = visual_bar + stage_ahead * stage_bpm / 240
+            visual_bar = manual_bar
+            if not desk and self.follower is not None:
+                leader = self.follower.feed.decks.get(rhythm["deck"])
+                if leader is not None:
+                    bpm = leader.bpm or bpm
+                    position = self.follower.clocks[rhythm["deck"]].position(now, leader.playing)
+                    if self.follower.bar_of and position is not None and leader.path:
+                        detected = self.follower.bar_of(leader.path, position)
+                        if detected is not None:
+                            visual_bar = detected + stage_ahead * bpm / 240
+                            accent_deck = rhythm["deck"]
+                            accent_path = leader.path
+                            if rhythm["deck"] != self.follower.lead:
+                                sound_show = self._ready_show(leader.path)
+            source = (accent_path, accent_deck, audience_path)
+            if source != self._visual_source:
+                self._visual_source = source
+                self._visual_source_id += 1
+            from .visual_cues import accents
+            shown_accents = (accents(sound_show, visual_bar, bpm,
+                                     manual=(visual_show, manual_bar, stage_bpm))
+                             if playing and not self._silent and (sound_show is not None or visual_show is not None)
+                             and not (self._visual_dark or self._visual_only) else [])
+            visual = {"section": section["kind"] if section else None, "bar": round(visual_bar, 3), "playing": playing,
+                      "start_bar": section["start_bar"] if section else None,
+                      "section_bar": round(manual_bar, 3),
+                      "bars_per_second": max(0.0, bpm / 240), "colors": self._visual_colors,
+                      "hits": 0.0 if self._visual_only else self._visual_hit, "laser_only": self._visual_only,
+                      "audience": audience, "accents": shown_accents, "accent_source": str(self._visual_source_id),
+                      "accent_gains": {kind: round(gain, 3) for kind, gain in self._accent_gains.get(accent_deck, {}).items()},
+                      "stage_dark": self._visual_dark,
+                      "analysis": self.analysis_progress.get(self.canonical(audience_path)) if audience_path else None,
+                      "control": self._visual_controls.status() if self._visual_controls is not None else
+                      {"hold": False, "black": False, "step": 0, "revision": 0}}
+        body = {"track": track, "t": round(seconds, 3), "bar": round(bar, 3), "desk": desk, "vdj_on_air": on_air, "mixing": mixing, "pads": pads,
                 "lines": self.lines(), "silent": self._silent, "playing": playing, "status": status, "note": note, "preview": preview,
                 "preview_bar": round(preview_bar, 3) if preview_bar is not None else None,
-                "looks": looks, "looks_bar": round(looks_bar, 3), "backdrop": backdrop, "autoloop": autoloop}
+                "looks": looks, "looks_bar": round(looks_bar, 3), "backdrop": backdrop, "autoloop": autoloop,
+                "rhythm": rhythm, "visual": visual}
         if sim is not None:
             body["dmx"] = base64.b64encode(sim).decode()
             if self.home.lamps:
@@ -966,20 +1595,27 @@ class Live:
         self.running = False
         if self.thread and self.thread is not threading.current_thread():
             self.thread.join(timeout=2)
+        if self._preview_window is not None:
+            self._preview_window.close()
 
     def _run(self, lamps, on_fatal) -> None:
         interval = 1.0 / FPS
         next_tick = self.clock()
         tick = 0
+        previous_dark = (False, False)
         try:
             while self.running:
                 now = self.clock()
                 sim, lamp_frame = self.frames(now)
                 if lamps is not None:
                     lamps.send(lamp_frame, now)
-                full = self.event(now, sim)
-                light = self.event(now, None) if tick % 4 == 0 else None
-                for q, status_only in list(self.subscribers.items()):
+                listeners = list(self.subscribers.items())
+                full = self.event(now, sim) if any(not light for _, light in listeners) else None
+                darkness = (self._visual_only, self._visual_dark)
+                status_due = tick % 4 == 0 or previous_dark != darkness
+                light = self.event(now, None) if status_due and any(light for _, light in listeners) else None
+                previous_dark = darkness
+                for q, status_only in listeners:
                     message = light if status_only else full
                     if message is None:
                         continue
@@ -1041,10 +1677,16 @@ class LiveHandler(Handler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        if self.path.startswith("/editor/playlist-review/"):
+            self.send_header("Cache-Control", "no-store")
         if cookie:
             self.send_header("Set-Cookie", f"{TOKEN_COOKIE}={cookie}; HttpOnly; SameSite=Strict; Path=/")
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # The editor cancels an outstanding preview frame when it switches track or window.
+            pass
 
     def _ip(self) -> str:
         return self.client_address[0]
@@ -1103,12 +1745,15 @@ class LiveHandler(Handler):
             # The editor plays the track itself; only files that are in VirtualDJ's databases, only here.
             if not self._local():
                 return self._json(403, {"ok": False, "error": "tylko z tego komputera"})
-            from urllib.parse import parse_qs
             given = parse_qs(self.path.partition("?")[2]).get("path", [""])[0]
             file = self._library_file(given)
             if file is None:
                 return self._json(404, {"ok": False, "error": "tego pliku nie ma w bazie VirtualDJ"})
             return self._send_file(file, AUDIO_TYPES.get(file.suffix.lower(), "application/octet-stream"))
+        if path == "/editor/demo-audio":
+            if not self._local():
+                return self._json(403, {"ok": False, "error": "tylko z tego komputera"})
+            return self._send_file(EDITOR_DEMO, "audio/wav")
         if path.startswith("/editor/"):
             if not self._ok():
                 return self._json(403, {"ok": False, "error": "brak dostępu — podaj kod"})
@@ -1122,6 +1767,10 @@ class LiveHandler(Handler):
             with live.lock:
                 mix = dict(live.mix)
             return self._json(200, {"mix": mix})
+        if path == "/pult":
+            if not self._ok():
+                return self._json(403, {"ok": False, "error": "brak dostępu — podaj kod"})
+            return self._json(200, {"buttons": live.buttons_now(live.clock()), "pads": live.pads})
         if path == "/live/lead":
             if not self._ok():
                 return self._json(403, {"ok": False, "error": "brak dostępu — podaj kod"})
@@ -1130,6 +1779,28 @@ class LiveHandler(Handler):
             return self._json(200, {"lamps": live.lamp_line is not None, "lines": live.lines()})
         if path == "/live/rig.json":
             return self._json(200, rig_json(live.rig, live.sim_cal) | {"home": live.home.lamps})
+        if path == "/live/preview/window":
+            if not self._local():
+                return self._json(403, {"ok": False, "error": "tylko z tego komputera"})
+            token = parse_qs(self.path.partition("?")[2]).get("id", [None])[0]
+            return self._json(200, live.preview_window().status(token))
+        if path == "/live/audience/wave":
+            if not self._ok():
+                return self._json(403, {"ok": False})
+            token = parse_qs(self.path.partition("?")[2]).get("id", [None])[0]
+            with live.lock:
+                wave = live._audience_wave
+                job = live.audio_jobs.get(live.canonical(wave[1])) if wave is not None and token == wave[0] else None
+            if wave is None or token != wave[0]:
+                return self._json(404, {"ok": False})
+            from .audience import stored_wave
+            picture = stored_wave(live.analysis_dir, *wave[1:])
+            if picture is not None:
+                return self._json(200, picture)
+            if job is not None and job.is_alive():
+                self.send_response(204)
+                return self.end_headers()
+            return self._json(404, {"ok": False})
         if path == "/live/stream":
             if not self._ok():
                 return self._json(403, {"ok": False, "error": "brak dostępu — podaj kod"})
@@ -1232,6 +1903,27 @@ class LiveHandler(Handler):
             with live.lock:
                 live.transport.set(float(t), bool(body.get("playing")), now)
             return 200, {"ok": True}, None
+        if path in ("/live/preview/open", "/live/preview/top", "/live/preview/visual", "/live/rhythm"):
+            if not (self._local() if path in ("/live/preview/open", "/live/preview/top") else self._ok()):
+                raise Rejected(403, "brak dostępu")
+            try:
+                if path == "/live/rhythm":
+                    reply = {"rhythm": live.set_rhythm(body)}
+                elif path == "/live/preview/visual":
+                    reply = {"control": live.visual_controls().action(body.get("action"))}
+                elif path == "/live/preview/open":
+                    mode = body.get("mode")
+                    if mode not in ("3d", "plan", "tv", "off"):
+                        raise ValueError("nieznany tryb podglądu")
+                    dj = body.get("dj", True)
+                    if type(dj) is not bool:
+                        raise ValueError("wybierz jakość podglądu")
+                    reply = live.preview_window().open(self.server.server_address[1], mode, dj, token=body.get("id"))
+                else:
+                    reply = live.preview_window().pin(body.get("id"), body.get("on"))
+            except (ValueError, OSError) as error:
+                raise Rejected(400, str(error))
+            return 200, {"ok": True} | reply, None
         if path.startswith("/autoloops/"):
             if not self._ok():
                 raise Rejected(403, "brak dostępu — podaj kod")
@@ -1278,10 +1970,46 @@ class LiveHandler(Handler):
             if self.headers.get_content_type() != "application/json":
                 raise Rejected(415, "oczekiwano JSON")
             return 200, self._add_music_folder(body), None
+        if path == "/editor/playlist-review/start":
+            if not self._ok():
+                raise Rejected(403, "brak dostępu — podaj kod")
+            from .vdj_library import read_list
+            name = body.get("name")
+            if live.vdj_docs is None or not isinstance(name, str) or not name:
+                raise Rejected(400, "wybierz playlistę VirtualDJ")
+            try:
+                paths = read_list(Path(live.vdj_docs) / "Playlists", name)
+                live.refresh_tracks()
+                return 200, live.playlist_review.start(name, paths, live.library(), style=live.style, publish_lock=live.lock), None
+            except ValueError as error:
+                raise Rejected(400, str(error))
+            except OSError as error:
+                raise Rejected(409, f"nie udało się odczytać playlisty ({error})")
+        if path == "/editor/playlist-review/skip":
+            if not self._ok():
+                raise Rejected(403, "brak dostępu — podaj kod")
+            name, track = body.get("name"), body.get("path")
+            if not isinstance(name, str) or not isinstance(track, str):
+                raise Rejected(400, "wybierz utwór z przeglądu playlisty")
+            try:
+                return 200, live.playlist_review.skip(name, live.canonical(track)), None
+            except ValueError as error:
+                raise Rejected(409, str(error))
         if path.startswith("/editor/"):
             if not self._ok():
                 raise Rejected(403, "brak dostępu — podaj kod")
             return 200, self._editor_post(path[len("/editor/"):], body, now), None
+        if path in ("/pult", "/pult/pad"):
+            if not self._ok():
+                raise Rejected(403, "brak dostępu — podaj kod")
+            try:
+                if path == "/pult/pad":
+                    live.set_pad(body.get("pad"), body.get("button"), str(body.get("way") or "hold"))
+                    return 200, {"ok": True, "pads": live.pads}, None
+                on, reason = live.pult(str(body.get("id")), str(body.get("do")), now)
+            except ValueError as error:
+                raise Rejected(400, str(error))
+            return 200, {"ok": reason is None, "on": on} | ({"reason": reason} if reason else {}), None
         if path == "/live/lead":
             if not self._ok():
                 raise Rejected(403, "brak dostępu — podaj kod")
@@ -1314,12 +2042,19 @@ class LiveHandler(Handler):
         if not self._ok():
             raise Rejected(403, "brak dostępu — podaj kod")
         action = path[len("/panel/"):]
+        if action == "let-go":
+            live.let_go_of_everything(now)
+            return 200, {"ok": True}, None
+        if action == "quiet":
+            try:
+                live.quiet_until_drop(bool(body.get("on")), now)
+            except ValueError as error:
+                return 200, {"ok": False, "reason": str(error)}, None
+            return 200, {"ok": True}, None
         try:
             with live.lock:
                 if action == "press":
-                    name = str(body.get("name"))
-                    off = name in ("strobe", "fog") and not live.rig.allow[name]
-                    reason = "wyłączone w ustawieniach" if off else live.op.press(name, now)
+                    reason = live.op.press(str(body.get("name")), now, latch=bool(body.get("latch")))
                     return 200, {"ok": reason is None, "reason": reason}, None
                 if action == "keepalive":
                     live.op.keepalive(str(body.get("name")), now)
@@ -1327,6 +2062,8 @@ class LiveHandler(Handler):
                     live.op.release(str(body.get("name")), now)
                 elif action == "set":
                     live.op.set(**{k: body[k] for k in ("palette", "uv", "heads", "master") if k in body})
+                elif action == "mute":
+                    live.op.mute(str(body.get("group")), bool(body.get("on")))
                 elif action == "reset":
                     live.op.reset()
                 else:
@@ -1354,13 +2091,45 @@ class LiveHandler(Handler):
         live, args = self.live, {k: v[0] for k, v in parse_qs(query).items()}
         if path == "/editor/library":                 # read outside the lights' lock: it takes up to a second
             return self._editor_library()
-        if path == "/editor/wave":                    # the detailed sound picture: a few seconds the first time
+        if path == "/editor/playlist-review/status":
+            return live.playlist_review.status()
+        if path == "/editor/rezyseria/frame":
+            selected, token, which = (args.get(key) for key in ("path", "token", "which"))
+            if not selected or not token or which not in ("before", "after"):
+                raise Rejected(400, "wybierz utwór i wersję do podglądu")
+            try:
+                bar = float(args.get("bar", ""))
+                return live.editor().director_preview(live.canonical(selected), token, which, bar)
+            except (OSError, ValueError) as error:
+                raise Rejected(409, str(error))
+        if path == "/editor/playlist-review/frame":
+            version, selected = args.get("version"), args.get("path")
+            if not selected or not version:
+                raise Rejected(400, "wybierz utwór i wersję do podglądu")
+            try:
+                bar = float(args.get("bar", ""))
+            except ValueError:
+                raise Rejected(400, "zły takt") from None
+            try:
+                return live.playlist_review_frame(selected, version, bar)
+            except (OSError, ValueError) as error:
+                raise Rejected(409, str(error))
+        if path in ("/editor/wave", "/editor/wave/status"):
             from .waveform import load_or_read_wave
             file = self._library_file(args.get("path", ""))
             if file is None:
                 raise Rejected(404, "tego pliku nie ma w bazie VirtualDJ")
+            key = live.canonical(str(file))
+            if path.endswith("/status"):
+                return {"analysis": live.wave_progress.get(key, {"phase": "queued", "completed": None, "total": None})}
             with live.wave_lock:
-                return {"wave": load_or_read_wave(live.analysis_dir, str(file))}
+                def progress(step, completed, total):
+                    live.wave_progress[key] = {"phase": "waveform", "step": step, "completed": completed, "total": total}
+                try:
+                    picture = load_or_read_wave(live.analysis_dir, str(file), progress)
+                finally:
+                    live.wave_progress.pop(key, None)
+                return {"wave": picture}
         if path == "/editor/library/list" and live._library is None:
             self._editor_library()
         with live.lock:
@@ -1386,6 +2155,11 @@ class LiveHandler(Handler):
             if path == "/editor/presets":
                 from . import presets
                 return presets.listing()
+            if path == "/editor/rezyseria/templates":
+                try:
+                    return live.editor().transition_templates()
+                except (EditorError, OSError) as error:
+                    raise Rejected(500, str(error))
             if path == "/editor/changes":
                 return {"changes": live.editor().changes()}
             if path == "/editor/state":
@@ -1410,7 +2184,24 @@ class LiveHandler(Handler):
                     state["heard_pending"] = busy and not state["heard"]
                     if state.get("energy") is None:
                         state["energy_pending"] = busy
+                state["analysis"] = live.analysis_progress.get(live.canonical(state["path"]), {
+                    "phase": "ready" if state.get("energy") and state["heard"] else "unavailable",
+                    "completed": None, "total": None,
+                })
                 return state
+            if path == "/editor/inspect":
+                from .inspect_frame import inspect_frame
+                selected = self._editor_path(args.get("path"))
+                try:
+                    show = live.track_shows.get(selected)
+                    if show is None:
+                        show = live.show if _same_track(live.show.track["path"], selected) else live.library().current_show(selected)
+                except (ValueError, KeyError) as error:
+                    raise Rejected(404, str(error))
+                try:
+                    return inspect_frame(show, live.rig, float(args.get("bar", "")), args.get("key"), args.get("hide"))
+                except (ValueError, OverflowError) as error:
+                    raise Rejected(400, str(error))
             if path == "/editor/frame":
                 # A still of the track's show at a bar, for the editor's stage while VirtualDJ doesn't play it.
                 # Simulator values only: nothing here reaches the lamps.
@@ -1426,7 +2217,7 @@ class LiveHandler(Handler):
                     raise Rejected(404, str(error))
                 frame = render(show, live.rig, show.grid.seconds_at(bar))
                 return {"bar": bar, "dmx": base64.b64encode(to_dmx(frame, live.rig, live.sim_cal)).decode(),
-                        "home": live.home.bytes(live.home.target(frame, live.home_show.shine(show, bar)))}
+                        **live.preview_ambient(frame, live.home_show.shine(show, bar))}
         raise Rejected(404, "nie ma")
 
     def _editor_library(self) -> dict:
@@ -1436,6 +2227,7 @@ class LiveHandler(Handler):
         it keeps the last good library."""
         from . import vdj_library
         live, now = self.live, self.live.clock()
+        live.refresh_tracks()                          # what the window shows can also be opened
         with live.library_lock:
             revision = live._music_revision
             if live._library is None or now - live._library_at > 30.0 or revision != live._library_music_revision:
@@ -1445,8 +2237,12 @@ class LiveHandler(Handler):
                     if live._library is None:
                         raise Rejected(503, f"bazy VirtualDJ nie da się teraz przeczytać ({error}); spróbuj za chwilę")
                 else:
-                    live._library = [r | {"show": vdj_library.show_status(r["path"], live.shows_dir, r["has_grid"])}
-                                     for r in rows]
+                    if live.dbs_away and live._library:    # the disk went away: its tracks stay on the list
+                        known = {r["path"].lower() for r in rows}
+                        rows += [r for r in live._library if r["path"].lower() not in known]
+                    gone = vdj_library.gone()
+                    live._library = [r | vdj_library.show_info(r["path"], live.shows_dir, r["has_grid"])
+                                    | {"gone": gone(r["path"])} for r in rows]
                     live._library_music_revision = revision
                 live._library_at = now
             tracks = live._library
@@ -1455,7 +2251,8 @@ class LiveHandler(Handler):
                 # The last track can become ready during the library read. Keep the editor polling until it sees it.
                 music["scanning"] = True
         docs = Path(live.vdj_docs) if live.vdj_docs else None
-        return {"tracks": tracks, "music": music,
+        return {"tracks": tracks, "music": music, "away": [str(db) for db in live.dbs_away],
+                "sessions": vdj_library.last_sessions(docs / "History") if docs else [],
                 "playlists": vdj_library.list_names(docs / "Playlists") if docs else [],
                 "history": vdj_library.list_names(docs / "History", newest_first=True) if docs else []}
 
@@ -1509,14 +2306,21 @@ class LiveHandler(Handler):
                 if action in ("rec", "stop"):
                     f = live.follower
                     latency = float(body.get("latency_ms", 0)) / 1000
+                    if not math.isfinite(latency):
+                        raise Rejected(400, "zły czas nagrania")
                     grid = ed.show(path).grid
                     # Stop also when Edycja stood paused so long that it gave the lights back: it recorded, it knows where.
                     paused = action == "stop" and live._desk_fresh(now) and not live.vdj_on_air()
                     if (live.desk_active(now) or paused) and _same_track(live.desk_path, path):
                         # The editor's player: record where it plays; on pause keys only light, never record.
+                        captured = body.get("media") if action == "rec" else None
+                        if captured is not None and (isinstance(captured, bool) or not isinstance(captured, (int, float))
+                                                     or not math.isfinite(captured) or captured < 0):
+                            raise Rejected(400, "zły czas naciśnięcia")
                         if action == "rec" and body.get("down", True) and not live.desk.playing:
-                            raise Rejected(409, "pauza: klawisze tylko podglądasz, nagrywa się przy graniu")
-                        bar = grid.bar_at(live.desk.position(now) - latency)
+                            if captured is None or captured > live.desk.position(now):
+                                raise Rejected(409, "pauza: klawisze tylko podglądasz, nagrywa się przy graniu")
+                        bar = grid.bar_at((live.desk.position(now) if captured is None else captured) - latency)
                     else:
                         if f is not None and not (f.path and _same_track(f.path, path)):
                             if action == "stop" and not any(_same_track(k[0], path) for k in ed.open):
@@ -1593,6 +2397,8 @@ class LiveHandler(Handler):
                 elif action == "home/add":
                     return {"ok": True, "id": ed.add_home(path, body["start"], body["end"], body.get("look", "wave"),
                                                           body.get("lamps"), body.get("colors"), body.get("level", 1.0))}
+                elif action == "item/tune":
+                    ed.tune(path, body.get("id"), {k: v for k, v in body.items() if k not in ("path", "id")})
                 elif action == "fx/add":
                     return {"ok": True, "id": ed.add_fx(path, body.get("effect"), body["start"], body["end"], body.get("level", 1.0))}
                 elif action == "fx/set":
@@ -1601,11 +2407,29 @@ class LiveHandler(Handler):
                     ed.set_home(path, body.get("id"), {k: v for k, v in body.items() if k not in ("path", "id")})
                 elif action == "home/auto":
                     ed.set_home_auto(path, body.get("on"))
+                elif action == "rezyseria/pin":
+                    return {"ok": True} | ed.director_pin(path, body)
+                elif action == "rezyseria/variant":
+                    return {"ok": True} | ed.director_variant(path, body)
+                elif action == "rezyseria/drop":
+                    return {"ok": True} | ed.director_drop(path, body)
+                elif action == "rezyseria/reprises":
+                    return {"ok": True} | ed.director_reprises(path, body)
+                elif action == "rezyseria/link":
+                    return {"ok": True} | ed.director_link(path, body)
+                elif action == "rezyseria/template/save":
+                    return {"ok": True} | ed.save_transition_template(path, body)
+                elif action == "rezyseria/template/apply":
+                    return {"ok": True} | ed.apply_transition_template(path, body)
+                elif action == "sections/hear":
+                    ed.hear_sections(path)
                 elif action == "sections":
                     ed.set_sections(path, [Section(str(s["kind"]), int(s["start_bar"]), int(s["end_bar"]))
                                            for s in body.get("sections") or []])
                 elif action == "style":
                     ed.set_style(path, str(body.get("style", "")))
+                elif action == "dynamics":
+                    ed.set_dynamics(path, body.get("on"))
                 elif action == "style-block":
                     ed.put_style(path, str(body.get("style", "")), body.get("start"), body.get("end"), body.get("was"))
                 elif action == "style-block/delete":
@@ -1634,7 +2458,12 @@ class LiveHandler(Handler):
                     live.proposal_preview = path if body.get("on", True) else None
                     live.forget_track(path)
                 elif action in ("proposal/accept", "proposal/reject"):
+                    if action == "proposal/accept" and any(_same_track(p, path) for p, _ in ed.open):
+                        raise EditorError("najpierw zakończ otwarte nagranie")
                     ed.accept(path, body.get("version")) if action == "proposal/accept" else live.library().reject(path)
+                    if action == "proposal/accept":
+                        live._library_at = -1e9
+                    live.playlist_review.resolved(path, accepted=action == "proposal/accept")
                     if live.proposal_preview and _same_track(live.proposal_preview, path):
                         live.proposal_preview = None
                     live.forget_track(path)
@@ -1650,6 +2479,12 @@ class LiveHandler(Handler):
 
     def _autoloops_post(self, action: str, body: dict) -> tuple[int, dict, None]:
         live, player = self.live, self.live.autoloops
+        if action in ("another", "leave"):
+            try:
+                live.another_loop() if action == "another" else live.leave_loops()
+            except ValueError as error:
+                raise Rejected(409, str(error))
+            return 200, {"ok": True}, None
         try:
             with live.lock:
                 if action in ("play", "stop", "next", "prev"):
@@ -1720,12 +2555,17 @@ def lan_ips() -> list[str]:
     return [ip for ip in ips if ip.startswith(("192.168.", "10.", "172."))]
 
 
+class LiveServer(ThreadingHTTPServer):
+    """A page asks for thirty files at once; with the usual queue of 5 some were turned away and the page never started."""
+    request_queue_size = 128
+    daemon_threads = True
+
+
 def make_live_server(live: Live, host: str = "127.0.0.1", port: int = 8765, lamps=None):
     audio = Path(live.show.track["path"])
     handler = type("LiveShowHandler", (LiveHandler,), {"live": live, "data_dir": SIM / "data",
                                                        "audio_path": audio})
-    server = ThreadingHTTPServer((host, port), partial(handler, directory=str(SIM)))
-    server.daemon_threads = True
+    server = LiveServer((host, port), partial(handler, directory=str(SIM)))
 
     def fatal(error: str) -> None:
         # The ticker already tried a dark frame; stop serving so the caller's
@@ -1827,6 +2667,11 @@ def main(argv=None) -> None:
         live.music = OwnMusic(OUT, ROOM["music"]["folders"], live.take_music)
         live.library_dbs.append(live.music.database)
         live.take_music()
+    for db in live.library_dbs[:len(vdj_library.databases())]:
+        if not Path(db).is_file():
+            print(f"UWAGA: nie ma teraz bazy VirtualDJ {db}. Gdy dysk się pojawi, jej utwory dojdą same.")
+    if vdj_library.databases():
+        live.watch_tracks()
     live.grids = {key: track.grid for key, track in live.tracks.items()}
     if not args.show:
         example.listen(live)

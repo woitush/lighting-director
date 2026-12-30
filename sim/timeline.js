@@ -122,6 +122,23 @@ export function setKind(sections, i, kind) {
   return out;
 }
 
+/** Without part i: the part before it (for the first one: the next) takes its place. */
+export function removeAt(sections, i) {
+  if (sections.length < 2 || !sections[i]) return null;
+  const out = copy(sections);
+  if (i > 0) out[i - 1].end_bar = out[i].end_bar; else out[1].start_bar = out[0].start_bar;
+  out.splice(i, 1);
+  return out;
+}
+
+/** Part i begins at this bar; null when that is not between its neighbours. */
+export function startAt(sections, i, bar) {
+  if (i < 1 || !(bar > sections[i - 1].start_bar && bar < sections[i].end_bar)) return null;
+  const out = copy(sections);
+  out[i].start_bar = out[i - 1].end_bar = bar;
+  return out;
+}
+
 export const toPost = sections => sections.map(s => ({ kind: s.kind, start_bar: Math.round(s.start_bar), end_bar: Math.round(s.end_bar) }));
 
 // ---------------------------------------------------------------- dragging a block
@@ -330,3 +347,26 @@ export function nudge(item, delta, bars) {
   const start = Math.min(Math.max(item.start + delta, 1), bars + 1 - len);
   return { start: +start.toFixed(6), end: +(start + len).toFixed(6) };
 }
+
+// ---------------------------------------------------------------- the strength curve of a block: [[x 0..1, level 0..1], ...]
+export function curveAt(points, x) {
+  let before = points[0];
+  for (const p of points) {
+    if (p[0] > x) return p[0] === before[0] ? p[1] : before[1] + (p[1] - before[1]) * Math.max(0, (x - before[0]) / (p[0] - before[0]));
+    before = p;
+  }
+  return before[1];
+}
+const unit = v => Math.min(1, Math.max(0, v)), round3 = v => Math.round(v * 1000) / 1000;
+/** Point i moved there; it stays between its neighbours, the first and the last keep their ends. */
+export function curveMove(points, i, x, y) {
+  const last = points.length - 1, at = i === 0 ? 0 : i === last ? 1 : Math.min(points[i + 1][0], Math.max(points[i - 1][0], unit(x)));
+  return points.map((p, n) => n === i ? [round3(at), round3(unit(y))] : [...p]);
+}
+/** A new point there: {points, i}. */
+export function curveAdd(points, x, y) {
+  let i = points.findIndex(p => p[0] > x);
+  if (i < 1) i = points.length - 1;
+  return { points: [...points.slice(0, i), [round3(unit(x)), round3(unit(y))], ...points.slice(i)].map(p => [...p]), i };
+}
+export const curveDrop = (points, i) => i > 0 && i < points.length - 1 ? points.filter((_, n) => n !== i) : points;

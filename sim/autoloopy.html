@@ -4,21 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lighting Director · Autoloopy</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=Big+Shoulders+Display:wght@700;800;900&display=swap" rel="stylesheet">
+<link href="wyglad.css" rel="stylesheet">
 <link href="strony.css" rel="stylesheet">
 <style>
   #phrase { position: absolute; left: 0; bottom: 0; height: .35rem; background: var(--auto); width: 0; z-index: 2; }
   #banks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .95rem; }
   .bank { min-width: 0; } .bank h2 { font-size: 1.12rem; margin-bottom: .6rem; }
   .loops { display: flex; flex-direction: column; gap: .41rem; }
-  .loop { padding: .45rem .8rem .5rem; min-height: 3.2rem; border-radius: .47rem; min-width: 0; background: var(--panel2); border: 1px solid var(--line2); overflow: hidden; }
+  .loop { padding: .45rem .8rem .5rem; min-height: 3.2rem; border-radius: var(--r); min-width: 0; background: var(--panel2); border: 1px solid transparent; overflow: hidden; }
   .loop .sws { display: inline-flex; gap: .3rem; font-style: normal; flex: none; } .loop .sws .sw { display: inline-flex; }
-  #repeat[aria-pressed="true"] { border-color: var(--play); box-shadow: inset 0 0 0 1px var(--play); }
-  .loop:hover { border-color: #5a5e67; }
+  .loop:hover { background: var(--raise); }
   .loop b { font: 600 max(13px, 1.06rem)/1.2 var(--font-c); display: flex; align-items: center; gap: .6rem; justify-content: space-between; }
-  .loop span { display: block; font-size: max(12px, .82rem); line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .loop span { display: block; font-size: max(12px, .84rem); line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .loop[aria-pressed="true"] { background: color-mix(in srgb, var(--auto) 24%, var(--panel2)); border-color: var(--auto); box-shadow: inset 0 0 0 1px var(--auto); }
   .loop[aria-pressed="true"] span { color: var(--text); }
   @media (max-width: 1100px) { #banks { grid-template-columns: 1fr 1fr; } }

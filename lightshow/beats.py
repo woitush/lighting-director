@@ -46,6 +46,29 @@ class Beats(dict):
     def __deepcopy__(self, _): return self
 
 
+@lru_cache(maxsize=32)
+def _strobe_hits(ref, seconds_per_bar: float, kick=True, clap=True):
+    """Strong kick and snare onsets, at their positions in the audio, with room between flashes."""
+    events = sorted((at, power) for kind, allowed in (("kick", kick), ("clap", clap)) if allowed
+                    for at, power in ref.beats[kind] if power >= 0.26)
+    chosen = []
+    for at, _ in events:
+        if not chosen or (at - chosen[-1]) * seconds_per_bar >= APART_S:
+            chosen.append(at)
+    return chosen
+
+
+def strobe_pulse(track: dict, bar: float, seconds_per_bar: float, *, since_bar: float | None = None, gains=None) -> bool:
+    beats = track.get("beats")
+    if not beats:
+        return False
+    gains = gains or {}
+    hits = _strobe_hits(_Ref(beats), seconds_per_bar, gains.get("kick", 1.0) >= .25, gains.get("clap", 1.0) >= .25)
+    index = bisect_right(hits, bar + 1e-8) - 1
+    return index >= 0 and (since_bar is None or hits[index] + 1e-8 >= since_bar) and (
+        bar - hits[index]) * seconds_per_bar < 0.075
+
+
 # ---- hearing
 
 def _peaks(rise, least: float, gap: int) -> list[int]:
@@ -100,7 +123,7 @@ def find(wave: dict, grid) -> dict:
     return Beats(out | {"stop": stops})
 
 
-def load(folder: Path, path: str, grid, make: bool = False) -> dict | None:
+def load(folder: Path, path: str, grid, make: bool = False, progress=None) -> dict | None:
     """The track's events, saved next to its sections (`<slug>.beats.json`); None when they are not known (yet).
     make: listen to the file now if need be (a second or two, never on the light thread)."""
     from .waveform import _cache, _stamp, read_wave
@@ -117,12 +140,14 @@ def load(folder: Path, path: str, grid, make: bool = False) -> dict | None:
         pass
     if not make:
         return None
+    def read():
+        return read_wave(path, progress) if progress is not None else read_wave(path)
     try:
         try:
             seen = json.loads(_cache(folder, path).read_text(encoding="utf-8"))
-            wave = seen["wave"] if seen["stamp"] == _stamp(path) else read_wave(path)
+            wave = seen["wave"] if seen["stamp"] == _stamp(path) else read()
         except (OSError, ValueError, KeyError):
-            wave = read_wave(path)
+            wave = read()
         found = find(wave, grid)
     except Exception:                         # noqa: BLE001 — unknown format, broken file, too long
         return None
@@ -220,7 +245,7 @@ def sense_at(track: dict, bar: float, weighted: bool = True) -> float:
     return min(TOP, sense * TOP * lean * (WEIGHT.get(section["kind"] if section else "groove", 1.0) if weighted else 1.0))
 
 
-def strike(track: dict, frame: dict, bar: float, seconds_per_bar: float, busy: bool = False) -> set[str]:
+def strike(track: dict, frame: dict, bar: float, seconds_per_bar: float, busy: bool = False, *, accent_gain=None) -> set[str]:
     """The hits over the automation's light; returns the lamps it gave light to. Lamps in a strobe keep it.
     `busy`: the pattern playing there flashes quickly by itself just now, so nothing is added to it."""
     sense = sense_at(track, bar)
@@ -232,6 +257,8 @@ def strike(track: dict, frame: dict, bar: float, seconds_per_bar: float, busy: b
     if sense < 0.03 or busy:
         return set()
     ref, step, lit = _Ref(track["beats"]), max(1, round(sense * STEPS)), set()
+    gains = accent_gain or {}
+    kick_gain = gains.get("kick", 1.0)
 
     def light(kind: str, pair: int | None, hold: float, fall: float) -> tuple[float, float, int]:
         """(how bright the last hit still is, seconds since it, its number) for all lamps or one pair; a quick kick,
@@ -258,18 +285,21 @@ def strike(track: dict, frame: dict, bar: float, seconds_per_bar: float, busy: b
             if state is None or state.strobe_hz > 0:
                 continue
             own = state.intensity
-            state.intensity = max(own * (between + (1 - between) * flash), flash * (0.25 + 0.6 * sense))
-            if own <= 0.02 and flash > 0.02:               # dark in the pattern: it borrows the pattern's colour
+            level = max(own * (between + (1 - between) * flash), flash * (0.25 + 0.6 * sense))
+            state.intensity = level if kick_gain == 1 else own + (level - own) * kick_gain
+            if own <= 0.02 and flash * kick_gain > 0.02:   # dark in the pattern: it borrows the pattern's colour
                 state.color = rest or (state.color if state.color != WHITE else WHITE)
                 lit.add(key)
     flash, _, _ = light("clap", None, 0.03, 0.13 - 0.08 * sense)
+    flash *= gains.get("clap", 1.0)
     for key in COBS:
         state = frame.get(key)
         if state is not None and state.strobe_hz <= 0 and flash * (0.3 + 0.6 * sense) > max(0.02, state.intensity):
             state.intensity = flash * (0.3 + 0.6 * sense)
             lit.add(key)
-    if sense > 0.6 and light("kick", None, 0.03, fall)[1] > 0.1:
+    if sense > 0.6 and (kick_gain <= .05 or light("kick", None, 0.03, fall)[1] > 0.1):
         flash, _, n = light("hat", None, 0.02, 0.05)
+        flash *= gains.get("hat", 1.0)
         key = PARS[n * 5 % PLACES] if n * 5 % PLACES < len(PARS) else None
         state = frame.get(key)
         if state is not None and state.strobe_hz <= 0 and flash > 0.05:

@@ -133,6 +133,41 @@ def test_an_intro_of_one_hue_still_moves_on_the_strips(home):
     assert all(rgb[2] == max(rgb) for rgb in seen)                 # a neighbour of the show's blue, never a strange colour
 
 
+def test_staged_dynamics_bring_the_room_in_before_the_stage(home):
+    s = show(staged_dynamics=True)
+    s.items.clear()                                               # still a visible house intro while the stage is dark
+    keys = home.groups
+    early, walls, full = [home.shine(s, bar) for bar in (1.25, 4.5, 8.75)]
+    assert all(max(early[k]) > 0.1 for k in keys["strips"])
+    assert all(not any(early[k]) for g in ("spots", "hexa", "glide") for k in keys[g])
+    assert any(max(walls[k]) > 0.10 for g in ("hexa", "glide") for k in keys[g])
+    assert all(not any(walls[k]) for k in keys["spots"])
+    assert any(max(full[k]) > 0.07 for k in keys["spots"])
+    quiet = home.shine(s, 28.5)
+    climax = home.shine(s, 41.0)
+    assert all(not any(quiet[k]) for g in ("spots", "glide") for k in keys[g])
+    assert all(max(climax[k]) > max(quiet[k]) for g in ("spots", "hexa", "glide") for k in keys[g])
+
+
+def test_staged_scene_scope_keeps_home_independent_and_manual_blocks_win(home):
+    layer = Item("auto", "stage_scene", 28, 30, {"pattern": "heads"})
+    manual = block(28, 29, colors=["#00ff00"])
+    scoped = Item("auto", "stage_scene", 31, 32, {"pattern": "dark", "director_scope": [[31, 32, [PARS[0]]]]})
+    s = show(layer, manual, scoped, staged_dynamics=True)
+    assert all(home.shine(s, 28.5)[k] == (0.0, FULL, 0.0) for k in home.groups["spots"])
+    assert all(not any(rgb) for rgb in home.shine(s, 29.5).values())
+    assert any(max(home.shine(s, 31.5)[k]) > 0 for k in home.groups["strips"])
+    assert home.shine(show(staged_dynamics=False), 1.25) == home.shine(show(), 1.25)
+
+
+def test_staged_home_explicit_group_override_can_keep_a_single_layer(home):
+    stage = Item("auto", "stage_scene", 28, 30, {"pattern": "dark"})
+    s = show(stage, staged_dynamics=True, staged_home=[[28, 29, ["glide"]]])
+    got = home.shine(s, 28.5)
+    assert all(bool(any(rgb)) == (key in home.groups["glide"]) for key, rgb in got.items())
+    assert all(not any(rgb) for rgb in home.shine(s, 29.5).values())
+
+
 def test_no_more_flashes_than_the_room_may_have(home):
     kicks = [[1 + n / 16, 1.0] for n in range(64 * 16)]            # sixteenths: far too fast to flash with
     beats = Beats({"kick": kicks, "clap": [], "hat": [], "stop": []})

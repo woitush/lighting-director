@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inTurn, newestOnly, holding, outbox, barOf, stillLit, backToShow } from "./commands.js";
+import { inTurn, newestOnly, holding, outbox, barOf, stillLit, backToShow, pressDoes, letsGo } from "./commands.js";
 
 const wait = ms => new Promise(done => setTimeout(done, ms));
 // Waits for the thing itself, not for a time in which a busy computer may not manage it.
@@ -89,4 +89,19 @@ test("back to the show: what still lights is named", () => {
   const status = { holds: { fog: { on: true }, flash: { on: false } } }, looks = { active: [{ name: "Laser zielony" }, { name: "Gwiazdy", hidden: true }] };
   assert.equal(backToShow(stillLit(status, looks, { fog: "dym" })), "Wróciło do pokazu. Dalej działa: dym, Laser zielony.");
   assert.equal(backToShow(stillLit({ holds: {} }, { active: [] }, {})), "Wszystko wróciło do pokazu.");
+});
+
+test("a button that is switched on goes out at a press, in both ways of working", () => {
+  assert.equal(pressDoes({ on: true, latched: true }, "hold"), "release");
+  assert.equal(pressDoes({ on: true, latched: true }, "click"), "release");
+  assert.equal(pressDoes({ on: false, latched: false }, "click"), "latch");
+  assert.equal(pressDoes({ on: true, latched: false }, "hold"), "hold");
+  assert.equal(pressDoes(undefined, "hold"), "hold");
+});
+
+test("what letting go of everything takes off, in words", () => {
+  const holds = { blackout: { on: true }, fog: { on: false } };
+  assert.deepEqual(letsGo({ holds, quiet: true, muted: ["pars"], palette: "Ice Blue", master: 1 }, { autoloop: { by_you: true } }, { blackout: "blackout" }),
+    ["blackout", "cisza", "wyciszenia", "loop", "kolory"]);
+  assert.deepEqual(letsGo({ holds: {}, muted: ["lasers"], master: 1 }, { autoloop: { on: true, by_you: false } }, {}), []);     // lasers stay out, the program's own loops play on
 });

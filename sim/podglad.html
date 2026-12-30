@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="./wyglad.css">
+<link rel="stylesheet" href="./stage-wave.css?v=rolling">
+<link rel="stylesheet" href="./title-pulse.css">
+<title>Lighting Director · Podgląd</title>
+<style>
+    :root { font-size: 16px; }
+  html, body { height: 100%; margin: 0; background: #000; color: #eeeff4; font: 14px var(--font); }
+  #picture { position: absolute; inset: 0; }
+  #audience {
+    z-index: 2;
+    position: absolute; left: clamp(1.05rem, 5vw, 5rem); right: clamp(1.05rem, 5vw, 5rem);
+    bottom: clamp(4.5rem, 11vh, 7rem);
+    display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+    gap: .75rem 1.65rem; max-width: 86rem; padding: clamp(.85rem, 2.45vw, 2rem);
+    background: linear-gradient(95deg, #0b0d17f2, #0b0d17e6);
+    border: 1px solid #8794be69; border-left: 4px solid #adc1ff; border-radius: .65rem;
+    pointer-events: none;
+  }
+  #audience[hidden] { display: none; }
+  :fullscreen #audience { bottom: clamp(1.05rem, 7vh, 5rem); }
+  .on-air { min-width: 0; flex: 1 1 22rem; }
+  .on-air-label { display: block; font-size: clamp(.8rem, 1.5vw, 1.4rem); color: #b6c8f7; }
+  .on-air-title { margin: .25rem 0 0; font-size: clamp(1.4rem, 3.1vw, 3.25rem); line-height: 1.15; overflow: hidden; }
+  .title-scroll-text { display: block; width: max-content; white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) { .title-scroll-text { width: auto; white-space: normal; overflow-wrap: anywhere; } }
+  .on-air-mix { margin: .35rem 0 0; color: #d3d9ee; font-size: clamp(.8rem, 1.45vw, 1.4rem); overflow-wrap: anywhere; }
+  .audience-time { flex: 0 1 auto; font-size: clamp(.85rem, 1.55vw, 1.45rem); font-variant-numeric: tabular-nums; color: #d3d9ee; line-height: 1.35; }
+  .audience-time p { margin: 0; }
+  #audience-next { color: #f3f5ff; font-weight: 650; }
+  #bar { position: absolute; z-index: 3; bottom: .7rem; left: .7rem; right: .7rem; display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+  #bar button, #bar output { border: 1px solid #525b70; background: #151927eb; color: inherit; border-radius: .38rem; padding: .5rem .7rem; }
+  #bar output { border-color: transparent; background: none; }
+  #bar button { font: inherit; cursor: pointer; }
+  #bar button:disabled { opacity: .6; cursor: default; }
+  #bar button[aria-pressed="true"] { border-color: #9cc8ff; color: #b6d6ff; }
+  #bar :focus-visible { outline: 2px solid #b6d6ff; outline-offset: 2px; }
+  #message { background: #151927eb; padding: .3rem .6rem; border-radius: .35rem; }
+  :fullscreen #bar, [hidden] { display: none; }
+  [data-visual-dark] #picture, [data-visual-dark] #bar { visibility: hidden; }
+</style>
+</head>
+<body>
+<main id="picture" aria-label="Podgląd"></main>
+<div class="stage-wave-overlay tv" aria-hidden="true"><canvas class="stage-wave" id="audience-wave" hidden></canvas><i class="stage-wave-playhead"></i></div>
+<aside id="audience" aria-label="Informacje o muzyce" hidden>
+  <div class="on-air">
+    <span class="on-air-label"><i class="title-pulse" id="audience-pulse" aria-hidden="true"></i>Teraz gra</span>
+    <h1 class="on-air-title" id="audience-title"><span class="title-scroll-text"></span></h1>
+    <p class="on-air-mix" id="audience-mix" hidden>W miksie: <span id="audience-other"></span></p>
+  </div>
+  <div class="audience-time">
+    <p id="audience-next" hidden></p>
+    <p id="audience-end" hidden>Do końca <time id="audience-remaining"></time></p>
+  </div>
+</aside>
+<div id="bar" aria-label="Ustawienia okna">
+  <span class="brand" title="Lighting Director"><i aria-hidden="true"></i></span>
+  <button type="button" id="pin" aria-pressed="false" hidden>Zawsze na wierzchu</button>
+  <button type="button" id="full">Pełny ekran</button>
+  <button type="button" id="audience-toggle" aria-pressed="true" aria-keyshortcuts="I" title="Skrót I działa też na pełnym ekranie" hidden>Informacje o utworze</button>
+  <button type="button" id="close-window">Zamknij podgląd</button>
+  <output id="fps" aria-label="Klatki na sekundę">0 FPS</output>
+  <span id="message" role="status" hidden></span>
+</div>
+<script type="module" src="./podglad.js?v=rolling"></script>
+</body>
+</html>

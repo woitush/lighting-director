@@ -3,121 +3,111 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="./wyglad.css">
+<link rel="stylesheet" href="./stage-wave.css?v=rolling">
+<link rel="stylesheet" href="./title-pulse.css">
+<link rel="stylesheet" href="./connection-status.css">
 <title>Lighting Director · Występ</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=Big+Shoulders+Display:wght@700;800;900&display=swap" rel="stylesheet">
 <style>
   /* Występ (S1): drugi monitor podczas grania. Po lewej scena, po prawej pulpit z dużymi polami pod palec i mysz.
-     Te same tokeny co Edycja (K1). 1rem = 17 px przy 2560. */
-  :root {
-    --bg: #131416; --panel: #1a1c1f; --panel2: #212428; --line: #2a2d32; --line2: #3a3d44;
-    --text: #ecebe7; --muted: #b1b3b9; --faint: #a0a3ab;
-    --auto: #56c7bb; --heads: #b79bff; --colors: #7fb2ff; --accents: #f2b544; --lasers: #b4f06c; --fx: #c08bff; --fade: #f3e6a8; --home: #f49ac8; --rec: #ff4d5e; --play: #f6f1e6; --agent: #4fd18b;
-    --sec-intro: #2c4a6e; --sec-groove: #1f5a52; --sec-break: #3a3566; --sec-build: #5a3a78; --sec-drop: #7a5a14; --sec-outro: #2a3e5a;
-    --hi-intro: #9cc1ec; --hi-groove: #86d8c8; --hi-break: #b3adf2; --hi-build: #d2aef2; --hi-drop: #f3d27a; --hi-outro: #a7bedf;
-    --font: "IBM Plex Sans", system-ui, sans-serif; --font-c: "IBM Plex Sans Condensed", "Arial Narrow", var(--font);
-    --font-big: "Big Shoulders Display", var(--font-c);
-    font-size: clamp(11px, min(calc(100vw / 150.6), calc(100vh / 84.7)), 17px);
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 1rem; -webkit-font-smoothing: antialiased; }
-  button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: 0; }
-  :focus-visible { outline: 2px solid var(--play); outline-offset: 2px; }
-  .num { font-variant-numeric: tabular-nums; }
-  [hidden] { display: none !important; }
+     Kolory, krój i przyciski: wyglad.css. 1rem = 17 px przy 2560. */
+  html, body { height: 100%; }
 
   .app { display: grid; grid-template-columns: minmax(0, 62fr) minmax(0, 38fr); height: 100vh; }
 
   /* ---------- scena ---------- */
-  .scene { position: relative; background: #000; overflow: hidden; }
-  #view { position: absolute; inset: 0; }
+  /* pasek podglądu ma własne miejsce pod obrazem, więc nie zakrywa sekcji ani odliczania */
+  .scene { --bar: 3.1rem; position: relative; background: #000; overflow: hidden; }
+  #view { position: absolute; inset: 0 0 var(--bar); }
   #view canvas { display: block; }
+  .preview-tools { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; height: var(--bar); display: flex; gap: .4rem 1rem; align-items: center; padding: 0 1.1rem; background: var(--panel); border-top: 1px solid var(--line); }
+  .preview-tools > div { display: flex; align-items: center; gap: .2rem; }
+  .preview-tools select, .preview-tools button, .rhythm select { min-height: 2.2rem; border: 1px solid transparent; border-radius: var(--r); background: var(--panel2); color: var(--text); font: 550 max(13px, .92rem) var(--font); padding: .25rem .65rem; white-space: nowrap; }
+  .preview-tools button { background: none; color: var(--muted); }
+  .preview-tools button:hover { background: var(--raise); color: var(--text); } .preview-tools select:hover, .rhythm select:hover { background: var(--raise); }
+  .preview-tools button[aria-pressed="true"] { background: var(--lift); color: #fff; box-shadow: inset 0 0 0 1px var(--on); }
+  .preview-tools output { min-width: 4.2rem; padding-left: .5rem; color: var(--faint); font: 500 max(13px, .86rem) var(--font); white-space: nowrap; }
+  .scene[data-preview="off"] #view { background: var(--bg); }
+  .rhythm { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; margin-top: .55rem; font-size: max(13px, .9rem); }
+  .rhythm label { white-space: nowrap; color: var(--muted); }
+  .rhythm output { color: var(--muted); }
+  #filter-setting { flex-basis: 100%; }
+  #performance-load { display: flex; align-items: center; gap: .55rem; color: var(--muted); font-size: .86rem; }
+  #performance-load progress { width: min(9rem, 26%); height: .45rem; accent-color: var(--auto); }
   .ov { position: absolute; z-index: 2; text-shadow: 0 2px 16px #000; }
-  .now { left: 2.35rem; top: 2rem; max-width: 60%; }
-  .now small { color: #ecebe7; font-size: max(15px, 1.35rem); display: block; } .now .mixing small { font-size: max(13px, .94rem); }
-  .now b { font: 800 2.7rem/1.05 var(--font-big); display: block; letter-spacing: .01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mixing { margin-top: 1rem; display: grid; gap: .45rem; width: min(42rem, 100%); background: rgba(10,10,12,.74); backdrop-filter: blur(10px); border: 1px solid var(--line2); border-radius: .7rem; padding: .7rem .9rem; text-shadow: none; }
+  .now { left: 1.7rem; top: 1.5rem; width: min(72%, max(45%, calc(100% - 13rem))); }
+  .now small { color: var(--text); font-size: max(15px, 1.2rem); display: block; } .now .mixing small { font-size: max(13px, .94rem); }
+  #tname { font: 700 clamp(1.4rem, 2.05vw, 2.4rem)/1.22 var(--font-big); display: block; letter-spacing: -.028em; overflow: hidden; }
+  .title-scroll-text { display: block; width: max-content; white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) { .title-scroll-text { width: auto; white-space: normal; overflow-wrap: anywhere; } }
+  .mixing { margin-top: 1rem; display: grid; gap: .45rem; width: min(42rem, 100%); background: #111318e0; border-radius: var(--r2); padding: .7rem .9rem; text-shadow: none; }
   .mixing[hidden] { display: none; }
-  .mixing .d { display: grid; grid-template-columns: 1.5rem minmax(0,1fr) auto 4rem; gap: .2rem .6rem; align-items: baseline; color: #b9b8b4; font-size: max(15px, 1.2rem); }
+  .mixing .d { display: grid; grid-template-columns: 1.5rem minmax(0,1fr) auto 4rem; gap: .2rem .6rem; align-items: baseline; color: var(--muted); font-size: max(15px, 1.12rem); }
   .now .mixing .d b { font: inherit; font-weight: 700; display: inline; }
   .mixing .d.lead { color: var(--text); }
   .mixing .d span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lines em { font-style: normal; }
   .mixing .d em { font-style: normal; color: var(--text); font-size: max(13px, 1rem); }
   .mixing .d output { text-align: right; font-weight: 600; }
   .mixing .d i { grid-column: 1 / -1; height: .45rem; border-radius: .22rem; background: linear-gradient(#82858d, #82858d) 0 / var(--w) 100% no-repeat var(--line2); }
   .mixing .d.lead i { background-image: linear-gradient(#d8d6d0, #d8d6d0); }
-  .vdj { right: 2.1rem; top: 2rem; display: flex; gap: .6rem; align-items: center; background: rgba(10,10,12,.74); backdrop-filter: blur(10px); border: 1px solid var(--line2); padding: .6rem .95rem; border-radius: .7rem; font-weight: 600; text-shadow: none; }
-  .vdj i { width: .6rem; height: .6rem; border-radius: 50%; background: var(--line2); }
-  .vdj.on i { background: var(--agent); box-shadow: 0 0 .6rem var(--agent); }
-  .vdj:not(.on) { color: var(--muted); font-weight: 500; }
-  .lines { right: 2.1rem; top: 5.2rem; display: grid; gap: .3rem; justify-items: end; text-shadow: none; }
-  .lines span { display: flex; align-items: center; gap: .5rem; max-width: 26rem; background: rgba(10,10,12,.74); border: 1px solid var(--line2); border-radius: .5rem; padding: .35rem .7rem; font-size: max(13px, .94rem); color: var(--muted); }
-  .lines i { flex: none; width: .55rem; height: .55rem; border-radius: 50%; background: var(--agent); }
-  .lines .wait i { background: var(--line2); }
-  /* a dead line of lamps must be seen from the decks at a glance */
-  .lines .bad { color: #fff; border-color: var(--rec); border-width: 2px; background: rgba(110,18,32,.96); font-size: max(16px, 1.35rem); font-weight: 600; line-height: 1.3; padding: .8rem 1.1rem; max-width: 34rem; }
-  .lines .bad b { display: block; font-size: 1.12em; } .lines .bad small { display: block; font-size: max(13px, 1rem); font-weight: 500; color: #ffd7db; }
-  .lines .bad i { width: .9rem; height: .9rem; background: none; border: 3px solid #fff; }
-  .vdj.bad { color: #fff; border: 2px solid var(--rec); background: rgba(110,18,32,.96); font-size: max(15px, 1.2rem); }
-  .vdj.bad i { background: none; border: 2px solid #fff; box-shadow: none; }
-  .secbox { left: 2.35rem; bottom: 2.35rem; display: flex; align-items: flex-end; gap: 2.1rem; }
-  .secbox .s { font: 900 8.8rem/.8 var(--font-big); color: var(--hi, var(--text)); }
-  .next { right: 2.1rem; bottom: 2.35rem; background: rgba(10,10,12,.74); backdrop-filter: blur(10px); border: 1px solid var(--line2); border-radius: .82rem; padding: .95rem 1.2rem; text-align: right; text-shadow: none; }
-  .next small { color: var(--muted); font-size: max(13px, .94rem); display: block; }
-  .next b { font: 800 2.6rem/1.05 var(--font-big); }
-  .preview-warn { display: flex; align-items: center; gap: .8rem; justify-content: space-between; background: #3a2a08; border: 1px solid var(--accents); color: #ffe2a3; border-radius: .5rem; padding: .55rem .55rem .55rem .85rem; font: 500 max(13px, .9rem)/1.35 var(--font); }
+  .secbox { left: 1.7rem; bottom: calc(var(--bar) + 1.9rem); display: flex; align-items: flex-end; gap: 2.1rem; }
+  .secbox .s { font: 750 6.4rem/.8 var(--font-big); letter-spacing: -.045em; color: var(--hi, var(--text)); }
+  .next { right: 1.7rem; bottom: calc(var(--bar) + 1.5rem); background: #111318e0; border-radius: var(--r2); padding: .75rem 1.05rem; text-align: right; text-shadow: none; }
+  .next b { font: 650 2rem/1.1 var(--font-big); letter-spacing: -.02em; }
+  .preview-warn { display: flex; align-items: center; gap: .8rem; justify-content: space-between; background: #3a2a08; border: 1px solid var(--accents); color: #ffe2a3; border-radius: var(--r); padding: .55rem .55rem .55rem .85rem; font: 500 max(13px, .9rem)/1.35 var(--font); }
   .preview-warn[hidden] { display: none; }
   .preview-warn a { color: #fff; }
   .preview-warn button { flex: none; font: 600 max(13px, .9rem)/1 var(--font); color: #1a1408; background: var(--accents); border: 0; border-radius: .35rem; padding: .55rem .8rem; min-height: 2.2rem; cursor: pointer; }
   .preview-warn button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-  .alert { left: 50%; top: 2rem; transform: translateX(-50%); background: rgba(42,12,16,.92); border: 1px solid var(--rec); color: #ffd7db; border-radius: .6rem; padding: .6rem 1rem; max-width: 40rem; text-shadow: none; }
+  .alert { left: 50%; top: 2rem; transform: translateX(-50%); background: rgba(42,12,16,.92); border: 1px solid var(--rec); color: #ffd7db; border-radius: var(--r); padding: .6rem 1rem; max-width: 40rem; text-shadow: none; }
   #toast { left: 50%; bottom: 12rem; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--line2); border-left: 4px solid var(--accents); border-radius: .5rem; padding: .6rem 1rem; text-shadow: none; }
 
   /* ---------- pulpit ---------- */
-  .desk { background: var(--panel); border-left: 1px solid var(--line); padding: 1.65rem 1.75rem; display: flex; flex-direction: column; gap: 1.15rem; min-height: 0; overflow: auto; }
+  .desk { background: var(--panel); border-left: 1px solid var(--line); padding: 1.2rem 1.4rem; display: flex; flex-direction: column; gap: 1.15rem; min-height: 0; overflow: auto; }
   .desk-h { display: flex; align-items: center; gap: .95rem; }
-  .brand { font: 700 1.3rem/1 var(--font-c); display: flex; align-items: center; gap: .6rem; }
-  .brand i { width: 1.4rem; height: 1.4rem; border-radius: 50%; background: conic-gradient(from 200deg, var(--auto), var(--heads), var(--accents), var(--auto)); filter: saturate(.8); }
-  .ws { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: .47rem; padding: .18rem; margin-left: auto; }
-  .ws a { padding: .5rem 1.1rem; border-radius: .35rem; font-weight: 600; color: var(--muted); text-decoration: none; }
-  .ws a[aria-selected="true"] { background: var(--panel2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line2); }
-  .ws a:hover { color: var(--text); }
-  h2 { margin: 0 0 .6rem; font: 600 max(13px, .94rem)/1.2 var(--font-c); color: var(--muted); display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+  h2 { margin: 0 0 .5rem; font: 550 max(13px, .94rem)/1.2 var(--font-c); color: var(--text); display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
   h2 small { font: 400 max(13px, .9rem) var(--font); color: var(--faint); text-align: right; }
 
-  .layers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .47rem; }
-  .ly { background: var(--panel2); border-radius: .6rem; padding: .6rem .7rem; border-top: 3px solid var(--c); min-width: 0; }
-  .ly b { font-weight: 600; font-size: max(13px, .94rem); display: block; }
-  .ly span { font-size: max(13px, .9rem); color: var(--muted); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ly.off { opacity: .55; }
+  /* grupy lamp: klik wycisza grupę w pokazie */
+  .groups { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .47rem; }
+  .groups button { background: var(--panel2); border: 1px solid transparent; border-top: 3px solid var(--c); border-radius: var(--r); padding: .6rem .7rem; text-align: left; min-width: 0; min-height: 44px; }
+  .groups button:hover { background: var(--raise); }
+  .groups b { font-weight: 600; font-size: max(13px, .94rem); display: block; }
+  .groups span { font-size: max(13px, .9rem); color: var(--muted); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .groups button[aria-pressed="false"] { background: var(--bg); border-style: dashed; border-color: var(--line2); }
+  .groups button[aria-pressed="false"] b { color: var(--faint); text-decoration: line-through; }
+  .groups button[aria-pressed="false"] span { color: var(--accents); }
 
   .pal { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; }
-  .pal button { height: 5.6rem; border-radius: .7rem; background: var(--panel2); border: 1px solid var(--line2); text-align: left; padding: .7rem; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; }
-  .pal button:hover { border-color: #5a5e67; }
+  .pal button { height: 5.6rem; border-radius: var(--r); background: var(--panel2); border: 1px solid transparent; text-align: left; padding: .7rem; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; }
+  .pal button:hover { background: var(--raise); }
   .pal button b { font-weight: 600; font-size: max(13px, .94rem); }
-  .pal .sw { display: flex; height: 1.3rem; border-radius: .35rem; overflow: hidden; } .pal .sw s { flex: 1; text-decoration: none; }
+  .pal .sw { display: flex; height: 1.2rem; border-radius: .2rem; overflow: hidden; } .pal .sw s { flex: 1; text-decoration: none; }
   .pal button[aria-pressed="true"] { border-color: var(--play); box-shadow: 0 0 0 2px var(--play) inset; }
 
   /* mikser: pionowe suwaki jak w konsoli */
   .mix { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 3.6fr) auto; gap: .6rem; align-items: stretch; }
-  .mixg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .35rem; background: var(--panel2); border: 1px solid var(--line2); border-radius: .7rem; padding: .55rem .35rem .45rem; }
+  .mixg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .35rem; background: var(--panel2); border-radius: var(--r); padding: .55rem .35rem .45rem; }
   .fader { display: flex; flex-direction: column; align-items: center; gap: .3rem; min-width: 0; }
   .fader output { font: 600 max(13px, .9rem)/1 var(--font-c); font-variant-numeric: tabular-nums; color: var(--text); }
   .fader output.off { color: var(--accents); }
   .trk { position: relative; display: grid; justify-items: center; }
   .trk::before { content: ""; position: absolute; left: -.35rem; right: -.35rem; height: 2px; bottom: calc(.5rem + (100% - 1rem) * var(--at)); background: var(--line2); }   /* 100% */
   .fader input { position: relative; writing-mode: vertical-lr; direction: rtl; width: 1.9rem; height: 5.4rem; margin: 0; accent-color: var(--c, var(--play)); cursor: ns-resize; }
-  .fader label { font: 600 max(13px, .86rem)/1.1 var(--font-c); color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .fader label { font: 500 max(12px, .86rem)/1.15 var(--font-c); letter-spacing: -.02em; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .fader.moved label { color: var(--text); text-decoration: underline dotted; cursor: pointer; }
   .mixreset { align-self: stretch; padding: .5rem .6rem; line-height: 1.25; }
   .mid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .95rem; }
   .mid > section { display: flex; flex-direction: column; }
   .mid .holds { flex: 1; grid-auto-rows: 1fr; }
-  .mid .hold { height: auto; min-height: 6.2rem; }
+  .mid .hold { height: auto; min-height: 3.9rem; padding: .55rem .82rem; border-radius: var(--r); }
+  .mid .hold b { font-size: 1.25rem; }
+  .mid .hold .tag { top: .5rem; right: .6rem; }
+  .loopbox { grid-column: 1 / -1; display: flex; gap: .6rem; min-width: 0; }
+  .loopbox .hold { flex: 1; min-width: 0; } .loopbox .hold span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .loopbox .btn { flex: none; line-height: 1.2; }
   .desk > * { flex-shrink: 0; }   /* never squash a control; scroll instead */
-  .plan { position: relative; background: var(--panel2); border-radius: .7rem; border: 1px solid var(--line2); padding: .4rem; }
+  .plan { flex: 1; display: grid; align-items: center; position: relative; background: var(--panel2); border-radius: var(--r); padding: .4rem; }
   .plan svg { width: 100%; height: auto; aspect-ratio: 520 / 340; display: block; }
   .plan .wall { fill: none; stroke: var(--line2); stroke-width: 4; }
   .plan .crowd { fill: rgba(183,155,255,.05); stroke: rgba(183,155,255,.18); stroke-dasharray: 10 8; stroke-width: 2; }
@@ -134,34 +124,58 @@
   .plan .target:focus { outline: none; }
   /* in the free band below the dance floor, between the two back heads */
   .chips { position: absolute; left: 50%; bottom: 4%; transform: translateX(-50%); display: flex; gap: .4rem; white-space: nowrap; }
-  .chips button { padding: .4rem .7rem; border-radius: 999px; border: 1px solid var(--line2); background: var(--panel2); font-size: max(13px, .9rem); color: var(--muted); }
+  .chips button { padding: .4rem .7rem; border-radius: var(--r); border: 1px solid var(--line2); background: var(--panel2); font-size: max(13px, .9rem); color: var(--muted); }
   .chips button[aria-pressed="true"] { color: var(--text); border-color: var(--heads); background: color-mix(in srgb, var(--heads) 18%, var(--panel2)); }
 
   .holds { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
-  .hold { height: 8.5rem; border-radius: .82rem; background: var(--panel2); border: 1px solid var(--line2); padding: .82rem; text-align: left; display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
-  .hold b { font: 800 1.76rem/1 var(--font-big); letter-spacing: .01em; }
+  .hold { height: 8.5rem; border-radius: var(--r2); background: var(--panel2); border: 1px solid transparent; padding: .82rem; text-align: left; display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .hold b { font: 650 1.45rem/1.1 var(--font-big); letter-spacing: -.02em; }
   .hold span { font-size: max(13px, .9rem); color: var(--muted); position: relative; z-index: 1; }
   .hold .meter { position: absolute; left: 0; bottom: 0; height: .3rem; width: 0; background: var(--accents); }
-  .hold:hover { border-color: #5a5e67; }
-  .hold.on { background: color-mix(in srgb, var(--play) 22%, var(--panel2)); border-color: var(--play); box-shadow: 0 0 1.4rem color-mix(in srgb, var(--play) 30%, transparent); }
+  .hold:hover { background: var(--raise); }
+  .hold.on { background: color-mix(in srgb, var(--play) 22%, var(--panel2)); border-color: var(--play); }
   .hold.on span, .hold[aria-pressed="true"] span { color: var(--text); }
   .hold.on .meter { background: var(--play); }
   /* niedostępne teraz: przerwa po strobo albo dym zablokowany na lampach */
   .hold.wait, .hold.locked { cursor: not-allowed; background: color-mix(in srgb, var(--panel2) 70%, var(--panel)); }
   .hold.wait b, .hold.locked b { color: #8b8d93; }
-  .hold.wait:hover, .hold.locked:hover { border-color: var(--line2); }
+  .hold.wait:hover, .hold.locked:hover { background: color-mix(in srgb, var(--panel2) 70%, var(--panel)); }
   .hold.wait span { color: var(--accents); }
   .hold.wait .meter { background: var(--accents); }
   .hold .tag { font-style: normal; position: absolute; top: .82rem; right: .82rem; font: 600 max(13px, .86rem)/1 var(--font); color: #ff9aa5; border: 1px solid #6b2a33; border-radius: .3rem; padding: .25rem .4rem; }
   .hold.locked span { color: #ff9aa5; }
-  .hold[aria-pressed="true"] { background: color-mix(in srgb, #8b5cf6 28%, var(--panel2)); border-color: #b79bff; }
-  .bo { margin-top: auto; height: 7rem; background: #2a0f13; border-color: #6b1f28; }
-  .bo b { color: #ffd2d7; font-size: 2.35rem; }
+  #h-uv.on { background: color-mix(in srgb, #8b5cf6 28%, var(--panel2)); border-color: #b79bff; }
+  .hold.laser.on { background: color-mix(in srgb, var(--lasers) 20%, var(--panel2)); border-color: var(--lasers); }
+  /* Blackout zawsze na ekranie, także gdy pulpit trzeba przewinąć */
+  .big { position: sticky; bottom: -1px; z-index: 4; margin-top: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; background: var(--panel); box-shadow: 0 0 0 .3rem var(--panel); }
+  .big .hold { height: 7rem; } .big .hold b { font-size: 1.6rem; white-space: nowrap; }
+  .big .hold span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.25; }
+  .quiet { background: #28243b; } .quiet b { color: #d9ccff; }
+  .quiet.on { background: #2f2455; border-color: var(--heads); }
+  .letgo b { color: var(--muted); } .letgo.some { border-color: var(--play); background: color-mix(in srgb, var(--play) 10%, var(--panel2)); } .letgo.some b { color: var(--text); }
+  .tools { display: inline-flex; gap: .5rem; align-items: center; }
+  .tools > button { padding: .4rem .75rem; border-radius: var(--r); background: var(--raise); font: 550 max(13px, .86rem)/1.1 var(--font); color: var(--text); }
+  .tools > button:hover { background: var(--lift); }
+  .tools .seg button { padding: .3rem .65rem; font-size: max(13px, .86rem); }
+  #padsbox { width: min(66rem, 94vw); max-height: 92vh; overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line2); border-radius: var(--r2); padding: 1.5rem 1.6rem; box-shadow: 0 2rem 6rem #000; }
+  #padsbox::backdrop { background: rgba(8,8,10,.6); }
+  #padsbox header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1.5rem; }
+  #padsbox h3 { margin: 0; font: 650 1.6rem/1.15 var(--font-big); letter-spacing: -.02em; }
+  #padsbox p { margin: .35rem 0 0; color: var(--muted); font-size: max(13px, 1rem); line-height: 1.4; }
+  #padsbox h4 { margin: 1.2rem 0 .5rem; font: 600 max(13px, .94rem)/1.2 var(--font-c); color: var(--muted); }
+  .padgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; }
+  .padt { background: var(--panel2); border: 1px solid transparent; border-radius: var(--r2); padding: .6rem .7rem .7rem; display: grid; gap: .5rem; align-content: start; min-height: 7.4rem; }
+  .padt.down { border-color: var(--play); box-shadow: 0 0 0 2px var(--play) inset; background: color-mix(in srgb, var(--play) 16%, var(--panel2)); }
+  .padt b { font: 650 1.15rem/1 var(--font-big); color: var(--muted); } .padt.down b { color: var(--text); }
+  .padt select { width: 100%; min-height: 2.4rem; background: var(--bg); color: var(--text); border: 1px solid var(--line2); border-radius: .4rem; padding: .3rem .4rem; font: 500 max(13px, .94rem) var(--font); }
+  .padt .seg { justify-self: start; } .padt .seg button { padding: .4rem .65rem; }
+  .bo { background: #46161e; } .bo:hover { background: #571b25; }
+  .bo b { color: #ffd2d7; }
   .bo span { color: #e4b4ba; }
-  .bo.on { background: #5a1520; border-color: var(--rec); }
+  .bo.on, .bo.on:hover { background: #8a1c2c; border-color: var(--rec); }
 
   /* co nadchodzi */
-  .mini { background: var(--panel2); border-radius: .7rem; padding: .35rem .6rem .35rem 0; border: 1px solid var(--line2); position: relative; }
+  .mini { background: var(--panel2); border-radius: var(--r); padding: .35rem .6rem .35rem 0; position: relative; }
   .mini .row { display: flex; position: relative; height: 1.8rem; }
   .mini.tight .row { height: 1.45rem; }              /* both Laser and Jasność rows: the desk still fits without scrolling */
   .mini.tight .it { top: .16rem; bottom: .16rem; }
@@ -177,39 +191,38 @@
               background: color-mix(in srgb, var(--lc) 28%, var(--panel)); border: 1px solid color-mix(in srgb, var(--lc) 55%, transparent); }
   .mini .it { container-type: inline-size; } .mini .it > em { font-style: normal; overflow: hidden; text-overflow: ellipsis; } @container (max-width: 2.6rem) { .mini .it > em { display: none; } }   /* no cut-off "str…" */
   .mini .it.auto { background: none; border-style: dashed; }
+  .mini .it.scn { top: auto; bottom: 0; height: 3px; padding: 0; border: 0; border-radius: 1px; background: #8fb9ca; } .mini .it.scn > em { display: none; }      /* scena reżyserii: kreska pod loopem, nazwa w dymku */
   .mini .it.mark { width: 3px !important; padding: 0; border: 0; background: var(--lc); top: .45rem; bottom: .45rem; }
   .mini .sw { display: inline-flex; height: .6rem; border-radius: .15rem; overflow: hidden; flex: none; } .mini .sw s { width: .5rem; text-decoration: none; }
-  .mini .play { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--play); z-index: 3; box-shadow: 0 0 .6rem rgba(246,241,230,.6); }
+  .mini .play { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--play); z-index: 3; }
   .mini .over { position: absolute; top: .35rem; bottom: .35rem; left: 6.5rem; right: .6rem; pointer-events: none; }
   .mini .empty { padding: 1rem; color: var(--muted); font-size: max(13px, .94rem); }
 
   .lead { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem 1.4rem; } .lead h2 { grid-column: 1 / -1; margin: 0; }
-  .lead label { display: grid; grid-template-columns: auto 1fr 9rem; gap: .6rem; align-items: center; font-size: max(13px, .94rem); color: var(--muted); }
+  .lead label { display: grid; grid-template-columns: auto minmax(0, 1fr) max(9rem, 9em); gap: .6rem; align-items: center; font-size: max(13px, .94rem); color: var(--muted); }
   .lead input { width: 100%; accent-color: var(--play); } .lead b { white-space: nowrap; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-  #lasers[aria-pressed="false"] { border-color: var(--rec); color: #ffd7db; }
-  .foot { display: flex; gap: .95rem; align-items: center; }
-  .btn { padding: .76rem 1.2rem; border-radius: .65rem; background: var(--panel2); border: 1px solid var(--line2); font-weight: 600; font-size: max(13px, .94rem); }
-  .btn:hover { border-color: #5a5e67; }
   .code { margin-left: auto; color: var(--muted); font-size: max(13px, .94rem); text-align: right; line-height: 1.35; }
-  .code b { color: var(--text); font: 800 1.35rem/1 var(--font-big); letter-spacing: .08em; margin-left: .35rem; }
+  .code b { color: var(--text); font: 700 1.2rem/1 var(--font-big); letter-spacing: .08em; margin-left: .35rem; }
   .code small { display: block; color: var(--faint); font-size: max(13px, .9rem); }
-  /* while the head preview replaces the show, "the show plays by itself" is not true: its place goes to the warning */
-  .desk:has(#pwarn:not([hidden])) #layersbox { display: none; }
 
   @media (max-width: 1500px) {
     .app { grid-template-columns: 1fr; height: auto; }
+    .desk { overflow: visible; border-left: 0; }
     .scene { height: 60vh; min-height: 22rem; }
-    .secbox .s { font-size: 6rem; }
+    .secbox .s { font-size: 4.6rem; }
   }
   /* up to 1440 px high: the mixer fits and Blackout stays on screen without scrolling */
   @media (max-height: 1500px) and (min-width: 1501px) {
-    .desk { gap: .74rem; padding-top: 1.15rem; padding-bottom: 1.1rem; }
-    h2 { margin-bottom: .42rem; }
+    .desk { gap: .78rem; padding-top: .7rem; padding-bottom: .85rem; }
+    .desk:has(.preview-warn:not([hidden])) { gap: .45rem; }      /* z ostrzeżeniem też mieści się bez przewijania */
+    h2 { margin-bottom: .38rem; }
     .pal button { height: 4.1rem; padding: .55rem .7rem; }
     .fader input { height: 6.1rem; }
     .mixg { padding: .45rem .3rem .35rem; }
-    .bo { height: 5.2rem; }
+    .big .hold { height: 6.1rem; padding: .65rem .82rem; }
+    .mid .hold { min-height: 3.8rem; }
   }
+  @media (max-width: 900px) { .scene { --bar: 6.2rem; } .preview-tools { flex-wrap: wrap; align-content: center; } }
   @media (prefers-reduced-motion: reduce) { .hold, .pal button { transition: none; } }
 </style>
 </head>
@@ -217,31 +230,55 @@
 <div class="app">
   <section class="scene" aria-label="Scena">
     <div id="view"></div>
-    <div class="ov now"><small id="nowlbl">Teraz gra</small><b id="tname">Łączenie…</b><small class="num" id="tmeta"></small><div class="mixing" id="mixing" role="group" aria-label="Miks dwóch utworów" hidden></div></div>
-    <div class="ov vdj" id="vdj"><i aria-hidden="true"></i><span id="vdjtext">VirtualDJ</span></div>
-    <div class="ov lines" id="lines" role="status" aria-label="Połączenie z lampami" hidden></div>
+    <div class="stage-wave-overlay" aria-hidden="true"><canvas class="stage-wave" id="track-wave" hidden></canvas><i class="stage-wave-playhead"></i></div>
+    <div class="ov now"><small id="nowlbl"><i class="title-pulse" id="stage-pulse" aria-hidden="true"></i>Teraz gra</small><b id="tname"><span class="title-scroll-text">Łączenie…</span></b><small class="num" id="tmeta"></small><div class="mixing" id="mixing" role="group" aria-label="Miks dwóch utworów" hidden></div></div>
+    <details class="ov connections" id="connections">
+      <summary><i aria-hidden="true"></i><span id="connection-text" role="status">Łączenie…</span></summary>
+      <div class="connection-details">
+        <div class="vdj" id="vdj"><i aria-hidden="true"></i><span id="vdjtext">VirtualDJ</span></div>
+        <ul id="lines" aria-label="Połączenie z lampami" hidden></ul>
+      </div>
+    </details>
     <div class="ov alert" id="alert" role="alert" hidden></div>
     <div class="ov secbox" id="secbox" hidden><div class="s" id="secname"></div></div>
-    <div class="ov next" id="next" hidden><small id="nextlbl">potem</small><b class="num" id="nexttext"></b></div>
+    <div class="ov next" id="next" hidden><b class="num" id="nexttext"></b></div>
     <div class="ov" id="toast" role="status" hidden></div>
+    <div class="preview-tools" aria-label="Podgląd występu">
+      <div>
+        <select id="preview-mode" aria-label="Tryb podglądu"><option value="3d">3D pokoju</option><option value="plan">Plan 2D</option><option value="tv">Wizuale na TV</option><option value="off">Wyłączony</option></select>
+        <button id="preview-dj" type="button" aria-pressed="true" title="Ogranicza 3D do 30 FPS i obniża jakość">Tryb DJ</button>
+        <button id="preview-hide" type="button">Schowaj podgląd</button>
+        <button id="preview-open" type="button">Odepnij</button>
+        <button id="preview-browser" type="button" hidden>Otwórz w przeglądarce</button>
+        <output id="preview-fps" class="num" aria-label="Klatki na sekundę">0 FPS</output>
+      </div>
+      <div id="preview-visuals" role="group" aria-label="Wizuale na TV" hidden>
+        <button type="button" data-visual="auto">Auto</button>
+        <button type="button" data-visual="next">Następny loop</button>
+        <button type="button" data-visual="hold" aria-pressed="false">Przytrzymaj</button>
+        <button type="button" data-visual="black" aria-pressed="false">Czarny ekran</button>
+      </div>
+    </div>
   </section>
 
   <aside class="desk" aria-label="Pulpit">
     <div class="desk-h">
       <span class="brand"><i aria-hidden="true"></i>Lighting Director</span>
+      <div class="code"><span id="codebox">Panel na telefonie, kod<b id="code">····</b></span><small id="urls"></small></div>
       <nav class="ws" role="tablist" aria-label="Tryb pracy">
         <a role="tab" aria-selected="false" href="/edytor.html">Edycja</a>
         <a role="tab" aria-selected="true" href="/wystep.html">Występ</a>
       </nav>
     </div>
 
+    <div id="performance-load" role="status" hidden><span></span><progress aria-label="Postęp analizy"></progress></div>
     <div class="preview-warn" id="pwarn" role="alert" hidden>
       <span>Podgląd głów ze strony <a href="/pozycje.html">Pozycje głów</a> jest włączony i zastępuje pokaz</span>
       <button type="button" id="pwoff">Wyłącz podgląd</button>
     </div>
-    <section id="layersbox" aria-labelledby="h-layers">
-      <h2 id="h-layers">Co teraz świeci <small id="modetext"></small></h2>
-      <div class="layers" id="layers"></div>
+    <section aria-labelledby="h-groups">
+      <h2 id="h-groups">Lampy w pokazie <small id="groupshint">kliknij, żeby wyciszyć</small></h2>
+      <div class="groups" id="groups"></div>
     </section>
 
     <section aria-labelledby="h-pal">
@@ -256,6 +293,18 @@
         <div class="mixg knobs" role="group" aria-label="Ruch głów i strobo" id="mixknobs"></div>
         <button class="btn mixreset" id="mixreset" title="Wszystkie suwaki na 100%, ruch znów równo z muzyką">Wszystko<br>na 100%</button>
       </div>
+      <div class="rhythm" aria-label="Rytm świateł" id="rhythm">
+        <label for="rhythm-mode">Rytm świateł</label>
+        <select id="rhythm-mode"><option value="auto">Auto</option><option value="a">Deck A</option><option value="b">Deck B</option></select>
+        <label for="rhythm-stop">Po stopie</label>
+        <select id="rhythm-stop"><option value="hold">Zostaw scenę</option><option value="background">Światło tła</option><option value="blackout">Blackout</option></select>
+        <label for="rhythm-strobe">Strobo z Pultu</label>
+        <select id="rhythm-strobe"><option value="music">Do muzyki</option><option value="hz">Stałe Hz</option></select>
+        <output id="rhythm-says"></output>
+        <label id="filter-setting" for="rhythm-filter" title="Użyj tylko ze starszym mapperem, gdy Color FX na deckach jest ustawiony na Filter." hidden>
+          <input id="rhythm-filter" type="checkbox"> Filtr bez rozpoznania Color FX
+        </label>
+      </div>
     </section>
 
     <div class="mid">
@@ -265,44 +314,48 @@
           <div class="chips" id="headchips"></div></div>
       </section>
       <section aria-labelledby="h-fx">
-        <h2 id="h-fx">Efekty na żywo <small>działają, póki trzymasz</small></h2>
+        <h2 id="h-fx">Na żywo <span class="tools"><button type="button" id="padsopen">Pady</button><span class="seg" id="way" role="group" aria-label="Jak działają przyciski">
+          <button type="button" data-way="hold" title="Działa, póki trzymasz">Trzymam</button><button type="button" data-way="click" title="Klik włącza, drugi klik wyłącza">Klikam</button></span></span></h2>
         <div class="holds">
           <button class="hold" id="h-flash" data-name="flash"><span class="meter"></span><b>Błysk</b><span></span></button>
           <button class="hold" id="h-strobe" data-name="strobe"><span class="meter"></span><b>Strobo</b><span></span></button>
           <button class="hold" id="h-fog" data-name="fog"><span class="meter"></span><b>Dym</b><span></span></button>
-          <button class="hold" id="uv" aria-pressed="false"><b>UV</b><span></span></button>
+          <button class="hold" id="h-uv" data-name="uv"><span class="meter"></span><b>UV</b><span></span></button>
+          <span id="lasersplace" hidden></span>
+          <div class="loopbox"><button class="hold" id="loop"><b>Inny loop</b><span></span></button><button class="btn" id="loopoff" hidden>Zakończ<br>loop</button></div>
         </div>
       </section>
     </div>
 
     <section aria-labelledby="h-next">
-      <h2 id="h-next">Co nadchodzi <small>najbliższa minuta tego pokazu</small></h2>
+      <h2 id="h-next">Co nadchodzi <small id="modetext"></small></h2>
       <div class="mini" id="mini"><div class="empty">Łączenie…</div></div>
     </section>
 
-    <button class="hold bo" id="h-blackout" data-name="blackout"><span class="meter"></span><b>Blackout</b><span></span></button>
+    <div class="big">
+      <button class="hold bo" id="h-blackout" data-name="blackout"><span class="meter"></span><b>Blackout</b><span></span></button>
+      <button class="hold quiet" id="quiet" aria-pressed="false"><b>Cisza do dropu</b><span></span></button>
+      <button class="hold letgo" id="letgo"><b>Puść wszystko</b><span></span></button>
+    </div>
 
     <section class="lead" aria-label="Światło względem muzyki">
       <h2>Światło względem muzyki <small>dwuklik: równo</small></h2>
       <label><span>Scena</span><input type="range" id="lead-stage" min="-300" max="300" step="5" value="0"><b id="leadv-stage"></b></label>
       <label><span>Dom</span><input type="range" id="lead-home" min="-300" max="300" step="5" value="100"><b id="leadv-home"></b></label>
     </section>
-    <div class="foot">
-      <button class="btn" id="program">Wróć do pokazu</button>
-      <button class="btn" id="lasers" aria-pressed="true">Lasery włączone</button>
-      <div class="code"><span id="codebox">Panel na telefonie, kod<b id="code">····</b></span><small id="urls"></small></div>
-    </div>
   </aside>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
-<script type="module" src="wystep.js"></script>
+<dialog id="padsbox" aria-labelledby="h-pads">
+  <header>
+    <div><h3 id="h-pads">Pady DDJ-800</h3>
+      <p>Naciśnij pad na konsoli, a podświetli się tutaj. W VirtualDJ musi być wybrana strona padów „Lighting Director”.<br>Napisy na padach w VirtualDJ zostają takie, jak były na początku.</p></div>
+    <button class="btn" id="padsclose">Zamknij</button>
+  </header>
+  <h4>Pady</h4><div class="padgrid" id="pads1"></div>
+  <h4>Pady z wciśniętym SHIFT</h4><div class="padgrid" id="pads2"></div>
+</dialog>
+
+<script type="module" src="wystep.js?v=rolling"></script>
 </body>
 </html>

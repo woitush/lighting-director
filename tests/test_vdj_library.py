@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 import urllib.error
 import urllib.parse
@@ -120,11 +121,17 @@ def get(url):
 
 
 def test_http_library_and_list(server):
-    base, _ = server
+    base, live = server
+    live.shows_dir.mkdir(parents=True, exist_ok=True)
+    saved = live.shows_dir / f"{track_slug('I:/Dup - Song.mp3')}.json"
+    saved.write_text(json.dumps({"items": [{"layer": "reczne"}]}), encoding="utf-8")
+    edited = 1730000000
+    os.utime(saved, (edited, edited))
     lib = get(base + "/editor/library")
     assert lib["playlists"] == ["Nowe", "SOBOTA"] and lib["history"] == ["2026-01-10", "2026-01-03"]
     rows = by_path(lib["tracks"])
     assert rows[r"h:\kometa - zabawa.mp3"]["show"] == "wygenerowany"
+    assert rows[r"h:\kometa - zabawa.mp3"]["show_edited_at"] is None
     assert rows[r"h:\saturn - jak to leci.mp3"]["show"] == "brak"
     lst = get(base + "/editor/library/list?kind=playlist&name=SOBOTA")
     assert lst["paths"] == [r"H:\Kometa - ZABAWA.mp3", r"H:\Not in db.mp3"] and lst["missing"] == [r"H:\Not in db.mp3"]
@@ -190,3 +197,82 @@ def test_a_database_being_written_keeps_the_last_library(server, monkeypatch):
         raise ET.ParseError("no element found")
     monkeypatch.setattr(lib, "load_library", broken)
     assert get(base + "/editor/library")["tracks"] == first["tracks"]
+
+
+# ---- a disk that comes later: the program was started before H: was there, and knew 255 tracks of 2395 all day
+
+def late_live(dbs, tmp_path):
+    from lightshow.live import Live
+    from lightshow.rig import Rig
+    from lightshow.show import load_show
+    rig = Rig.load()
+    live = Live(load_show(MOVE), rig, rig.cal, code="1234")
+    live.library_dbs = dbs
+    live.shows_dir, live.analysis_dir = tmp_path / "shows", tmp_path / "analysis"
+    return live
+
+
+SONG = r"H:\Kometa - ZABAWA.mp3"
+
+
+def test_a_disk_that_comes_later_brings_its_tracks(dbs, tmp_path):
+    hidden = dbs[0].rename(tmp_path / "away.xml")
+    live = late_live(dbs, tmp_path)
+    assert live.refresh_tracks() and live.dbs_away == [dbs[0]]
+    assert SONG.lower() not in live.tracks and live._find(SONG) is None and live._track_show(SONG) is None
+    hidden.rename(dbs[0])
+    assert live.refresh_tracks() and live.dbs_away == []
+    assert live.tracks[SONG.lower()].path == SONG and live._find(SONG).bpm == 150.0
+    assert SONG not in live.track_shows                                   # "no show" is forgotten: it is made again
+    assert not live.refresh_tracks()                                      # nothing new: nothing is read again
+
+
+def test_a_disk_that_goes_away_keeps_its_tracks(dbs, tmp_path):
+    live = late_live(dbs, tmp_path)
+    live.refresh_tracks()
+    dbs[0].unlink()
+    assert not live.refresh_tracks()
+    assert SONG.lower() in live.tracks and live.dbs_away == [dbs[0]]
+
+
+def test_a_track_scanned_in_virtualdj_meanwhile_gets_its_grid(dbs, tmp_path):
+    live = late_live(dbs, tmp_path)
+    live.refresh_tracks()
+    quiet = r"h:\saturn - jak to leci.mp3"
+    assert quiet not in live.tracks
+    text = dbs[0].read_text(encoding="utf-8")
+    dbs[0].write_text(text[:len(text) // 2], encoding="utf-8")            # caught while VirtualDJ writes it
+    assert not live.refresh_tracks() and SONG.lower() in live.tracks
+    dbs[0].write_text(text.replace('FirstSeen="1759949167" />', 'FirstSeen="1759949167" /><Scan Bpm="0.5" />'), encoding="utf-8")
+    assert live.refresh_tracks() and live.tracks[quiet].grid.bpm == 120.0
+
+
+def test_the_library_window_says_which_disk_is_away_and_keeps_its_tracks(server):
+    base, live = server
+    first = get(base + "/editor/library")
+    assert first["away"] == []
+    live._library_at -= 60
+    live.library_dbs[0].unlink()
+    again = get(base + "/editor/library")
+    assert len(again["tracks"]) == len(first["tracks"]) and again["away"] == [str(live.library_dbs[0])]
+
+
+def test_a_track_whose_file_is_gone_is_marked(server, tmp_path):
+    base, live = server
+    song = tmp_path / "Here - Song.mp3"
+    song.write_bytes(b"x")
+    text = live.library_dbs[1].read_text(encoding="utf-8")
+    live.library_dbs[1].write_text(text.replace("</VirtualDJ_Database>", f'<Song FilePath="{song}"><Scan Bpm="0.5" /></Song></VirtualDJ_Database>'), encoding="utf-8")
+    rows = by_path(get(base + "/editor/library")["tracks"])
+    assert rows[str(song).lower()]["gone"] is False and rows[r"i:\dup - song.mp3"]["gone"] is True
+
+
+def test_the_last_ten_sessions_come_with_the_library(server):
+    base, live = server
+    for day in range(1, 13):
+        (live.vdj_docs / "History" / f"2026-11-{day:02}.m3u").write_text(f"H:\\N{day} - S.mp3\nH:\\Kometa - ZABAWA.mp3\n", encoding="utf-8")
+    (live.vdj_docs / "History" / "2026-11-30.m3u").write_text("", encoding="utf-8")       # a day with nothing played
+    lib = get(base + "/editor/library")
+    names = [s["name"] for s in lib["sessions"]]
+    assert names == [f"2026-11-{d:02}" for d in range(12, 2, -1)]
+    assert lib["sessions"][0]["paths"] == [r"H:\N12 - S.mp3", r"H:\Kometa - ZABAWA.mp3"]

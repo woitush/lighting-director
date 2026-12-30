@@ -119,6 +119,7 @@ class HaLights:
         self.shown: dict[str, tuple] = {}    # home lamp's key -> what it really has now, for the preview
         self._ordered: dict[str, float] = {}
         self._now: dict[str, tuple] = {}
+        self._blackout = False
         self._plan = None                    # the moments `look` has yet to work out
         self._known: dict[float, dict] | None = None      # seconds from "soon" -> colours by lamp; None: nobody knows
         self._allowed: list[str] = []
@@ -137,6 +138,9 @@ class HaLights:
         """`own`: what the home lamps' own part of the show gives them (home_show.py), by their keys."""
         self._now = _ours(own) if self._clicks else self._colours.step(state, now, own=_ours(own))
 
+    def blackout(self, on: bool) -> None:
+        self._blackout = on
+
     def ahead(self, frame) -> None:
         """frame(s) -> (lamps' states, seconds per beat, the home lamps' own part) s seconds from now; None: not known."""
         self._plan = None
@@ -153,16 +157,18 @@ class HaLights:
         if self._plan is None:
             beat = frame(LEAD_S)[1]
             offsets = sorted({0.0, beat, *(lamp["every_s"] for lamp in LAMPS.values())}, reverse=True)      # "soon" last: the freshest
-            self._plan = beat, [(o, k) for o in offsets for k in range(4)], {o: [] for o in offsets}
+            self._plan = beat, [(o, k) for o in offsets for k in range(4)], {o: [] for o in offsets}, False
             return
-        beat, todo, seen = self._plan
+        beat, todo, seen, dark = self._plan
         for offset, k in todo[:most]:                # over one beat: a pulse on the beat is not a change of colour
             state, _, *own = frame(LEAD_S + offset + k * beat / 4)
-            seen[offset].append(self._colours.target(state, _ours(*own)))
+            if offset == 0.0 and k == 0:
+                dark = len(own) == 2 and own[1] is True
+            seen[offset].append(self._colours.target(state, _ours(own[0] if own else None)))
         del todo[:most]
         if todo:
             return
-        known = {"beat": beat}
+        known = {"beat": beat, "blackout": dark}
         for offset, moments in seen.items():
             known[offset] = {}
             for key in LAMPS:
@@ -229,6 +235,7 @@ class HaLights:
             answer = self._script("sygnal")
             if answer is not None and answer.get("trwa") is True:
                 heard = time.monotonic()
+                self._refresh_allowed(answer.get("encje"))
                 self._read()
             elif answer:                                                    # it says the show is over
                 return self._end(WHY.get(answer.get("powod"), "Home Assistant zakończył pokaz"))
@@ -244,7 +251,7 @@ class HaLights:
                 self._say("Lampy z Home Assistant: brak połączenia, pokaz gra bez nich.")
                 return False
             if answer.get("gotowe") is True:
-                self._allowed = [k for k in LAMPS if k in (answer.get("encje") or [])]
+                self._refresh_allowed(answer.get("encje", []))
                 if self.keep is not None:
                     self.keep.put("Listwy", True)
                 self._session = True
@@ -261,6 +268,26 @@ class HaLights:
                 self._say(f"Lampy z Home Assistant: {self.why}, pokaz gra bez nich.")
                 return False
         return False
+
+    def _refresh_allowed(self, reported) -> None:
+        # Older heartbeat scripts omit this field. Only HA may add a lamp whose previous state it saved.
+        if not isinstance(reported, list):
+            return
+        allowed = [entity for entity in LAMPS if entity in reported]
+        for entity in self._allowed:
+            if entity not in allowed:
+                self.shown[LAMPS[entity]["home"]] = (0.0, 0.0, 0.0)
+        self._allowed = allowed
+
+    def _units(self, allowed: list[str]) -> list[tuple]:
+        units = []
+        for entity in allowed:
+            group = LAMPS[entity].get("as_one")
+            unit = ((entity,) if self._clicks or not group else
+                    tuple(key for key in allowed if LAMPS[key].get("as_one") == group))
+            if unit not in units:
+                units.append(unit)
+        return units
 
     def _settled(self, entity: str, last: tuple | None) -> bool:
         """Nothing new to order just now, or only something small that is let go because a drop is coming."""
@@ -298,16 +325,20 @@ class HaLights:
 
     def _send(self) -> None:
         sent: dict[str, tuple] = {}
-        at, since = {k: -1e9 for k in self._allowed}, {}
-        orders: dict[str, list] = {k: [] for k in self._allowed}
-        units: list[tuple] = []              # lamps that are to look like one get one order, so they change together
-        for entity in self._allowed:
-            mates = tuple(k for k in self._allowed if LAMPS[k].get("as_one") and LAMPS[k].get("as_one") == LAMPS[entity].get("as_one"))
-            unit = (entity,) if self._clicks or not mates else mates
-            if unit not in units:
-                units.append(unit)
+        at, since = {k: -1e9 for k in LAMPS}, {}
+        orders: dict[str, list] = {k: [] for k in LAMPS}
+        allowed, units = [], []
         bright: set[str] = set()             # level_in_colour lamps that stand at full brightness already
         while not self._over.wait(0.02):
+            current = self._allowed
+            if current != allowed:
+                allowed, previous = current, units
+                units = self._units(allowed)
+                for unit in units:
+                    if unit not in previous:
+                        # The returning strip must receive today's colour, even if its other half had no change.
+                        sent.pop(unit[0], None)
+                        since.pop(unit[0], None)
             for unit in units:
                 entity = unit[0]
                 if self._over.is_set():
@@ -317,9 +348,23 @@ class HaLights:
                 if self._clicks:
                     wait = now - at[entity] < CLICK_GAP_S or len(orders[entity]) >= CLICKS.get(entity, CLICKS_ELSE)
                 else:
-                    wait = now - at[entity] < LAMPS[entity]["every_s"] * self._pace
+                    wait = now - max(at[key] for key in unit) < LAMPS[entity]["every_s"] * self._pace
                 if wait:
                     since.pop(entity, None)
+                    continue
+                target = list(unit) if len(unit) > 1 else entity
+                if self._blackout or (self._known or {}).get("blackout"):
+                    if sent.get(entity) != "blackout":
+                        for key in unit:
+                            at[key] = now
+                        try:
+                            self._post("light/turn_off", {"entity_id": target})
+                            sent[entity] = "blackout"
+                            for key in unit:
+                                self.shown[LAMPS[key]["home"]] = (0.0, 0.0, 0.0)
+                                self._ordered[key] = time.monotonic()
+                        except (OSError, HTTPException, ValueError):
+                            pass
                     continue
                 if effect := self.effects.get(LAMPS[entity]["home"]):
                     if sent.get(entity) != effect:
@@ -350,14 +395,16 @@ class HaLights:
                     colour = {"hs_color": [round(360 * h) % 360, round(100 * s)], "brightness_pct": pct}
                 two = LAMPS[entity]["level_in_colour"] and entity not in bright
                 orders[entity] += [now] * (2 if two else 1)
-                at[entity] = now + (LAMPS[entity]["every_s"] * self._pace if two and not self._clicks else 0)
+                for key in unit:
+                    at[key] = now + (LAMPS[entity]["every_s"] * self._pace if two and not self._clicks else 0)
                 # a failed order counts too: limits first
                 try:
-                    self._post("light/turn_on", {"entity_id": list(unit) if len(unit) > 1 else entity, **colour})
+                    self._post("light/turn_on", {"entity_id": target, **colour})
                     sent[entity] = look
+                    arrived = time.monotonic()
                     for one in unit:
                         self.shown[LAMPS[one]["home"]] = tuple(FULL * pct / 100 * v for v in pure)
-                        self._ordered[one] = time.monotonic()
+                        self._ordered[one] = arrived
                     if two:
                         bright.add(entity)
                 except (OSError, HTTPException, ValueError):

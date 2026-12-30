@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { filterTracks, sortTracks, fmtDate, fmtLen } from "./library.js";
+import { filterTracks, sortTracks, together, bestFirst, fmtDate, fmtLen } from "./library.js";
 
 const DAY = 86400, NOW = 1_800_000_000;
 const T = [
@@ -46,4 +46,28 @@ test("dates and lengths read like in VirtualDJ", () => {
 test("search ignores accents and Polish letters, both ways", () => {
   const rows = [{ path: "H:\\x.mp3", artist: "Piëtro", title: "Żółty Łoś" }, { path: "H:\\y.mp3", artist: "Pietro", title: "Zolty Los" }];
   for (const q of ["pietro", "PIËTRO", "zolty los", "żółty łoś"]) assert.equal(filterTracks(rows, { q }).length, 2, q);
+});
+
+test("tracks whose file is gone stay out of the way, and have their own list", () => {
+  const rows = [...T, { path: "I:\\D - Gone.mp3", artist: "D", title: "Gone", play_count: 5, last_play: NOW, first_seen: NOW, show: "brak", gone: true }];
+  for (const view of ["all", "added", "played", "noshow"]) assert.ok(!paths(filterTracks(rows, { view, now: NOW })).includes("I:\\D - Gone.mp3"), view);
+  assert.deepEqual(paths(filterTracks(rows, { view: "gone", now: NOW })), ["I:\\D - Gone.mp3"]);
+  assert.deepEqual(paths(filterTracks(rows, { view: "list", list: ["I:\\D - Gone.mp3"], now: NOW })), ["I:\\D - Gone.mp3"]);
+});
+
+test("the last sessions together: the newest first, every track once", () => {
+  const s = [{ name: "2026-12-22", paths: ["H:\\B.mp3", "H:\\A.mp3"] }, { name: "2026-12-19", paths: ["h:/a.mp3", "H:\\C.mp3"] }];
+  assert.deepEqual(together(s), ["H:\\A.mp3", "H:\\B.mp3", "H:\\C.mp3"]);
+});
+
+test("search also reads the genre and the year, and signs do not get in the way", () => {
+  const rows = [{ path: "H:\\x.mp3", artist: "Martin Garrix & Matisse", title: "Dragon (Don't Stop)", genre: "Big Room", year: "2015" }];
+  for (const q of ["garrix matisse", "dont stop", "don't stop", "big room", "garrix - dragon", "2015 dragon", "matisse&garrix"]) assert.equal(filterTracks(rows, { q }).length, 1, q);
+  assert.equal(filterTracks(rows, { q: "garrix animals" }).length, 0);
+});
+
+test("the best match is on top: the very words first, then words from their beginning, then the rest", () => {
+  const rows = [{ path: "1", artist: "A", title: "Heaven Takes You Home, me" }, { path: "2", artist: "B", title: "Overtake homeless me" }, { path: "3", artist: "Z", title: "Take Me Home" }, { path: "4", artist: "Take", title: "Home me" }];
+  assert.deepEqual(paths(bestFirst(rows, "take me home")), ["3", "1", "4", "2"]);
+  assert.equal(bestFirst(rows, " "), rows);
 });
